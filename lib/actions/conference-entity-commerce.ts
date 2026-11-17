@@ -82,6 +82,13 @@ export type OrgEntitySeat = {
   seatIndex: number;
   holderPersonId: string | null;
   holderName: string | null;
+  /**
+   * True when this seat came in someone else's bundle rather than being bought
+   * for itself — the Meet & Greet and Wednesday Offsite seats a Full Conference
+   * Registration mints through its `includes` graph. The purchase behind the
+   * seat names the registration, not the event.
+   */
+  bundled: boolean;
 };
 
 /**
@@ -113,7 +120,7 @@ export async function listEntitySeatsForOrg(
   const db = createAdminClient();
   const { data: rows, error } = await db
     .from("entity_balance_seats")
-    .select("id, entity_id, seat_index, holder_person_id")
+    .select("id, entity_id, seat_index, holder_person_id, balance_id")
     .eq("conference_id", conferenceId)
     .eq("organization_id", organizationId)
     .order("entity_id")
@@ -122,6 +129,16 @@ export async function listEntitySeatsForOrg(
 
   const entityIds = [...new Set((rows ?? []).map((r) => r.entity_id))];
   const personIds = [...new Set((rows ?? []).map((r) => r.holder_person_id).filter((id): id is string => Boolean(id)))];
+  const balanceIds = [...new Set((rows ?? []).map((r) => r.balance_id).filter((id): id is string => Boolean(id)))];
+  // Which offer each seat's purchase was for — a seat whose purchase names a
+  // different entity arrived as part of that entity's bundle.
+  const { data: balances, error: balanceError } = balanceIds.length
+    ? await db.from("entity_balances").select("id, purchase:entity_purchases(offer_entity_id)").in("id", balanceIds)
+    : { data: [] as Array<{ id: string; purchase: { offer_entity_id: string } | null }>, error: null };
+  if (balanceError) return { success: false, error: balanceError.message };
+  const offerByBalance = new Map(
+    (balances ?? []).map((b) => [b.id, (b.purchase as { offer_entity_id: string } | null)?.offer_entity_id ?? null])
+  );
   const [{ data: entities }, { data: people }] = await Promise.all([
     entityIds.length
       ? db.from("conference_entities").select("id, name, kind").in("id", entityIds)
@@ -143,6 +160,10 @@ export async function listEntitySeatsForOrg(
       seatIndex: s.seat_index,
       holderPersonId: s.holder_person_id,
       holderName: s.holder_person_id ? personById.get(s.holder_person_id)?.display_name ?? null : null,
+      bundled: (() => {
+        const offer = s.balance_id ? offerByBalance.get(s.balance_id) : null;
+        return Boolean(offer && offer !== s.entity_id);
+      })(),
     };
   });
   return { success: true, data: seats };

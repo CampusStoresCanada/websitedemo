@@ -459,6 +459,16 @@ export default async function OrgProfilePage({ params, searchParams }: PageProps
           seat.kind === "booth" ||
           seat.kind === "presentation_slot"
         ) continue;
+        /*
+          A social that came inside a registration is part of that
+          registration, not a second thing to hand out: the registration's
+          access closure already admits its holder. Listing it as its own
+          column made a Full Conference Registration read as three purchases.
+          A social bought on its own (e.g. a Meet & Greet ticket for a
+          Wednesday-only attendee) is still a ticket somebody must be named to,
+          so it keeps its column.
+        */
+        if (seat.kind === "event" && seat.bundled) continue;
         const existing = byEntity.get(seat.entityId);
         if (existing) {
           existing.seats.push(seat);

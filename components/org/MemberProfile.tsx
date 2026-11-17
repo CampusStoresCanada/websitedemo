@@ -645,6 +645,25 @@ export default function MemberProfile({
     return { checked, disabled };
   };
 
+  /*
+    How many of a column's seats are named to someone. Counted from the seats,
+    not the ticked boxes: a holder who isn't on this contact list still holds
+    the seat, so ticks alone undercount. An open seat is otherwise invisible —
+    a column nobody is ticked in looks the same as one with nothing to fill.
+  */
+  const renderSeatFill = (entity: AssignableEntityColumn) => {
+    const total = entity.seats.length;
+    const assigned = entity.seats.filter((s) => s.holderPersonId).length;
+    // Amber only while short of what they plan to use: a store that said
+    // "using 1 of 4" is done at 1 (declaredSeatsToFill, same as the partner page).
+    const open = (entity.intendedQuantity ?? total) - assigned;
+    return (
+      <span className={`block text-[11px] normal-case tracking-normal font-medium ${open > 0 ? "text-amber-600" : "text-gray-400"}`}>
+        {assigned} of {total} assigned
+      </span>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-[#EEEEF0] font-[family-name:var(--font-raleway)]" data-org-id={organization.id}>
       {/* Desktop Layout — flex row; hero panel sticky until contacts end */}
@@ -1134,7 +1153,10 @@ export default function MemberProfile({
                       <th className="pb-2 pr-4 font-semibold">Role</th>
                       <th className="pb-2 pr-4 font-semibold">Phone</th>
                       {assignableEntities.map((entity) => (
-                        <th key={entity.entityId} className="pb-2 pl-3 font-semibold">{entity.name}</th>
+                        <th key={entity.entityId} className="pb-2 pl-3 font-semibold align-bottom">
+                          {entity.name}
+                          {renderSeatFill(entity)}
+                        </th>
                       ))}
                       {/* Badge/check-in status is a CSC staff concern, not something an org admin manages or needs to see. */}
                       {showAdminColumn && <th className="pb-2 pl-3 font-semibold">Admin</th>}
@@ -1778,6 +1800,16 @@ export default function MemberProfile({
                     </button>
                   )}
                 </div>
+                {assignableEntities.length > 0 && (
+                  <div className="mb-4 space-y-1">
+                    {assignableEntities.map((entity) => (
+                      <div key={entity.entityId} className="flex items-baseline justify-between gap-3 text-xs">
+                        <span className="text-gray-600">{entity.name}</span>
+                        <span className="shrink-0">{renderSeatFill(entity)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-3">
                   {contacts.map((contact) => (
                     (() => {
