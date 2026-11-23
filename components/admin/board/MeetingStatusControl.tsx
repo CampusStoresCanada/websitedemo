@@ -2,34 +2,34 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  cancelBoardMeeting,
-  completeBoardMeeting,
-  reopenBoardMeeting,
-} from "@/lib/actions/board-meeting-event";
+import { cancelBoardMeeting } from "@/lib/actions/board-meeting-event";
 
 interface Props {
   meetingId: string;
+  /** The stored status. Only `cancelled` is a decision; see shownStatus. */
   status: string;
-  /** Meeting day, YYYY-MM-DD. A meeting still ahead of us has nothing to close out. */
+  /** Meeting day, YYYY-MM-DD. */
   meetingDate: string;
   /** Status is a super-admin change; everyone else sees the badge only. */
   canEdit: boolean;
+}
+
+/**
+ * What the badge says. Cancelling is the one status anybody decides; a meeting
+ * that was not cancelled is held once its day has passed, so nobody has to
+ * close it out. Saving the minutes is what files them (exportBoardMeeting).
+ * Rows closed out by hand before this keep `completed` stored, which reads the
+ * same. "Today" is the UTC day, the boundary the next-meeting queries use.
+ */
+function shownStatus(status: string, meetingDate: string): string {
+  if (status === "cancelled") return "cancelled";
+  return meetingDate < new Date().toISOString().slice(0, 10) ? "completed" : "upcoming";
 }
 
 const BADGE: Record<string, string> = {
   upcoming: "bg-blue-100 text-blue-700",
   completed: "bg-gray-100 text-gray-500",
   cancelled: "bg-red-100 text-red-600",
-};
-
-type Choice = {
-  key: "completed" | "cancelled" | "upcoming";
-  label: string;
-  /** Shown before acting. Cancelling also cancels the linked calendar event. */
-  confirm: string;
-  danger?: boolean;
-  run: (id: string) => Promise<{ success: true } | { error: string }>;
 };
 
 export default function MeetingStatusControl({ meetingId, status, meetingDate, canEdit }: Props) {
@@ -55,41 +55,15 @@ export default function MeetingStatusControl({ meetingId, status, meetingDate, c
     };
   }, [open]);
 
-  const held = new Date().toISOString().slice(0, 10) >= meetingDate;
-
-  const choices: Choice[] = [];
-  if (status === "upcoming") {
-    if (held) {
-      choices.push({
-        key: "completed",
-        label: "Completed",
-        confirm: "Close out this meeting?",
-        run: completeBoardMeeting,
-      });
-    }
-    choices.push({
-      key: "cancelled",
-      label: "Cancelled",
-      confirm: "Cancel this meeting and its calendar event?",
-      danger: true,
-      run: cancelBoardMeeting,
-    });
-  } else if (status === "completed") {
-    choices.push({
-      key: "upcoming",
-      label: "Upcoming",
-      confirm: "Reopen this meeting?",
-      run: reopenBoardMeeting,
-    });
-  }
+  const shown = shownStatus(status, meetingDate);
 
   const badge = `inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-    BADGE[status] ?? "bg-gray-100 text-gray-600"
+    BADGE[shown] ?? "bg-gray-100 text-gray-600"
   }`;
 
   // Nothing to change: a plain badge, exactly as it read before.
-  if (!canEdit || choices.length === 0) {
-    return <span className={badge}>{status}</span>;
+  if (!canEdit || shown === "cancelled") {
+    return <span className={badge}>{shown}</span>;
   }
 
   return (
@@ -103,7 +77,7 @@ export default function MeetingStatusControl({ meetingId, status, meetingDate, c
         title="Change meeting status"
         className={`${badge} cursor-pointer transition-opacity hover:opacity-80 disabled:opacity-50`}
       >
-        {pending ? "saving…" : status}
+        {pending ? "saving…" : shown}
         <span aria-hidden className="text-[0.6rem] leading-none">▾</span>
       </button>
 
@@ -117,29 +91,25 @@ export default function MeetingStatusControl({ meetingId, status, meetingDate, c
           <p className="px-3 py-1 text-[0.65rem] font-medium uppercase tracking-wide text-gray-400">
             Change status to
           </p>
-          {choices.map((choice) => (
-            <button
-              key={choice.key}
-              type="button"
-              role="menuitem"
-              disabled={pending}
-              onClick={() => {
-                if (!window.confirm(choice.confirm)) return;
-                setOpen(false);
-                startTransition(async () => {
-                  setError(null);
-                  const result = await choice.run(meetingId);
-                  if ("error" in result) setError(result.error);
-                  else router.refresh();
-                });
-              }}
-              className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-gray-50 disabled:opacity-50 ${
-                choice.danger ? "text-red-600" : "text-gray-700"
-              }`}
-            >
-              {choice.label}
-            </button>
-          ))}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={pending}
+            onClick={() => {
+              // Cancelling also cancels the linked calendar event.
+              if (!window.confirm("Cancel this meeting and its calendar event?")) return;
+              setOpen(false);
+              startTransition(async () => {
+                setError(null);
+                const result = await cancelBoardMeeting(meetingId);
+                if ("error" in result) setError(result.error);
+                else router.refresh();
+              });
+            }}
+            className="block w-full px-3 py-1.5 text-left text-sm text-red-600 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Cancelled
+          </button>
         </div>
       )}
     </div>

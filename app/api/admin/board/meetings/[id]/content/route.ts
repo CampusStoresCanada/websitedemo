@@ -15,6 +15,11 @@
  *
  * Mentions run first so the text captured onto the draft is already canonical.
  *
+ * Every successful minutes save then FILES them (see exportBoardMeeting): the
+ * letterhead .docx on the meeting's Documents panel. Saving is the only
+ * trigger, so the filed copy is always the saved text. Filing never fails the
+ * save. An agenda save files nothing: there is no agenda .docx.
+ *
  * The response returns the normalised HTML because the editor holds the body
  * in local state — without it the tag block stays on screen after being
  * removed from the database, which reads as a bug and invites a re-save.
@@ -23,6 +28,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { rewriteMentions, type DirectoryEntry } from "@/lib/board/action-mint";
+import { exportBoardMeeting } from "@/lib/board/docx-export";
 import {
   draftBoardRecapFromMinutes,
   announceRecapAwaitingReview,
@@ -48,7 +54,10 @@ export async function PATCH(
 
   const db = createAdminClient();
 
-  let content = html || null;
+  // An emptied editor sends "<p></p>", not "". Store it as no document at all:
+  // otherwise it reads as posted minutes to board_minutes_overdue, and filing
+  // turns it into a blank letterhead .docx instead of taking the copy down.
+  let content = html && html.replace(/<[^>]*>/g, "").trim() ? html : null;
   let recap: {
     drafted: boolean;
     id: string | null;
@@ -119,6 +128,8 @@ export async function PATCH(
       console.error("[board/meetings/content] recap alert failed", err);
     }
   }
+
+  if (docType === "minutes") await exportBoardMeeting(id);
 
   return NextResponse.json({ ok: true, html: content, recap });
 }

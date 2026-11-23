@@ -42,6 +42,7 @@ import ElectionTimeline from "@/components/admin/elections/ElectionTimeline";
 import ConnectElectionAndMeeting from "@/components/admin/members-meetings/ConnectElectionAndMeeting";
 import RecordSendByHand from "@/components/admin/members-meetings/RecordSendByHand";
 import MeetingPurpose from "@/components/admin/members-meetings/MeetingPurpose";
+import MeetingStatusControl from "@/components/admin/board/MeetingStatusControl";
 import { DateTimeRange } from "@/components/ui/LocalDate";
 import { getMembersMeetingView } from "@/lib/governance/members-meeting-view";
 import { asOfDate, disableActions } from "@/lib/elections/preview";
@@ -798,7 +799,14 @@ export default async function MembersMeetingPage({
             {meeting.hasMinutes ? "Filed" : "Not filed"}
           </Row>
           <Row label="Documents">{meeting.documentCount}</Row>
-          <Row label="Status">{meeting.status}</Row>
+          <Row label="Status">
+            <MeetingStatusControl
+              meetingId={meeting.id}
+              status={meeting.status}
+              meetingDate={meeting.meetingDate}
+              canEdit={false}
+            />
+          </Row>
         </dl>
         <Link
           href={`/admin/board/meetings/${meeting.id}`}

@@ -109,10 +109,11 @@ export async function recordBoardDocument(
 
 /**
  * Remove a meeting's GENERATED documents with this exact title and type — row
- * and file. Used before re-filing generated minutes, so a reopened-and-
- * recompleted meeting keeps one copy instead of accumulating them. Only rows
- * with no uploader are touched: a file a person uploaded is never replaced by
- * a machine copy, whatever its name.
+ * and file. Used before re-filing generated minutes, so every save of the
+ * minutes leaves one copy instead of accumulating them, and emptying the
+ * minutes takes that copy down. Only rows with no uploader are touched: a
+ * file a person uploaded is never replaced by a machine copy, whatever its
+ * name.
  */
 export async function removeGeneratedBoardDocuments(
   meetingId: string,

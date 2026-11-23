@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin, isSuperAdmin } from "@/lib/auth/guards";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import CreateMeetingButton from "@/components/admin/board/CreateMeetingButton";
+import MeetingStatusControl from "@/components/admin/board/MeetingStatusControl";
 import { MEMBERS_MEETING_TYPES } from "@/lib/governance/members-meetings";
 
 export const metadata = {
@@ -20,19 +21,6 @@ const TYPE_LABELS: Record<string, string> = {
   regular: "Regular",
   special:  "Special",
 };
-
-function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = {
-    upcoming:  "bg-blue-100 text-blue-700",
-    completed: "bg-gray-100 text-gray-500",
-    cancelled: "bg-red-100 text-red-600",
-  };
-  return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${map[status] ?? "bg-gray-100 text-gray-600"}`}>
-      {status}
-    </span>
-  );
-}
 
 export default async function BoardMeetingsPage() {
   const auth = await requireAdmin();
@@ -119,7 +107,7 @@ export default async function BoardMeetingsPage() {
                     <td className="px-4 py-3 font-medium text-gray-900">{m.meeting_date}</td>
                     <td className="px-4 py-3 text-gray-600">{TYPE_LABELS[m.meeting_type] ?? m.meeting_type}</td>
                     <td className="px-4 py-3">
-                      <StatusBadge status={m.status} />
+                      <MeetingStatusControl meetingId={m.id} status={m.status} meetingDate={m.meeting_date} canEdit={false} />
                     </td>
                     <td className="px-4 py-3 text-gray-600">{count}</td>
                     <td className="px-4 py-3">

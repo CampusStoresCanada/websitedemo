@@ -59,7 +59,6 @@ const PERIODIC_RULE_KEYS = new Set([
   "qbo_export_backlog",
   "orgs_missing_admin",
   "renewal_unsubscribed_unpaid",
-  "board_meeting_not_closed_out",
   "board_no_upcoming_meeting",
   "board_action_item_overdue",
   "board_minutes_overdue",
@@ -1129,9 +1128,8 @@ export async function resolveAlertsByRuleKey(ruleKey: string): Promise<void> {
 //
 // These watch the *process*, not the plumbing — the board's existing alerts
 // (board_docx_export_errors, onedrive_sync_failed) only fire when a job
-// breaks. These fire when the cadence slips: a meeting that never got closed
-// out, no next meeting on the books, an action item past due, minutes never
-// posted.
+// breaks. These fire when the cadence slips: no next meeting on the books, an
+// action item past due, minutes never posted.
 //
 // To add another board rule: write an `evaluateBoardX()` returning a
 // CandidateAlert or null, add its rule key to PERIODIC_RULE_KEYS above, and
@@ -1160,49 +1158,6 @@ async function getBoardSettingNumber(
 
 function todayString(): string {
   return new Date().toISOString().slice(0, 10);
-}
-
-/**
- * A meeting whose date has passed but is still "upcoming" — nobody closed it
- * out. Deliberately an alert rather than an auto-transition to "completed":
- * silently completing a meeting that has no minutes is exactly the drift this
- * is meant to catch.
- */
-async function evaluateBoardMeetingNotClosedOut(): Promise<CandidateAlert | null> {
-  const db = createAdminClient();
-  const today = todayString();
-
-  const { data, error } = await db
-    .from("board_meetings")
-    .select("id, title, meeting_date")
-    .eq("status", "upcoming")
-    .lt("meeting_date", today)
-    .order("meeting_date", { ascending: true });
-
-  if (error)
-    throw new Error(
-      `Failed to evaluate board meeting closeout: ${error.message}`,
-    );
-
-  const stale = data ?? [];
-  if (stale.length === 0) return null;
-
-  return {
-    ruleKey: "board_meeting_not_closed_out",
-    severity: "warning",
-    message:
-      stale.length === 1
-        ? `Board meeting "${stale[0].title}" (${stale[0].meeting_date}) has passed but is still marked upcoming.`
-        : `${stale.length} board meetings have passed but are still marked upcoming.`,
-    details: {
-      count: stale.length,
-      meetings: stale.map((m) => ({
-        id: m.id,
-        title: m.title,
-        meetingDate: m.meeting_date,
-      })),
-    },
-  };
 }
 
 /**
@@ -1512,11 +1467,11 @@ async function evaluateBoardActionItemOverdue(): Promise<CandidateAlert | null> 
 /**
  * Meetings that have happened but still have no minutes past the grace period.
  *
- * Keyed off the meeting *date*, not `status = 'completed'`. Status is manually
- * maintained and demonstrably isn't kept up (there are meetings with full
- * minutes still sitting at "upcoming"), so a status-gated rule would go quiet
- * exactly when the process is slipping. Cancelled meetings are excluded —
- * they're the one status transition that does get set deliberately.
+ * Keyed off the meeting *date*: a meeting that was not cancelled is held once
+ * its day has passed. Nobody closes a meeting out and nothing writes
+ * `completed` any more; cancelling is the one status set deliberately.
+ * Saving the minutes is what files them, so this is the only nudge left in
+ * the minutes process: it watches for the one step a person has to do.
  */
 async function evaluateBoardMinutesOverdue(): Promise<CandidateAlert | null> {
   const db = createAdminClient();
@@ -1547,7 +1502,7 @@ async function evaluateBoardMinutesOverdue(): Promise<CandidateAlert | null> {
     message:
       missing.length === 1
         ? `Minutes for "${missing[0].title}" (${missing[0].meeting_date}) are still not posted after ${graceDays} days.`
-        : `${missing.length} completed board meetings have no minutes posted after ${graceDays} days.`,
+        : `${missing.length} board meetings have no minutes posted after ${graceDays} days.`,
     details: {
       count: missing.length,
       graceDays,
@@ -2015,7 +1970,6 @@ async function evaluateCandidates(): Promise<CandidateAlert[]> {
     evaluateRetentionOverdue(),
     evaluateQBExportBacklog(),
     evaluateOrgsMissingAdmin(),
-    evaluateBoardMeetingNotClosedOut(),
     evaluateBoardNoUpcomingMeeting(),
     evaluateBenchmarkingNoCommitteeLead(),
     evaluateBoardActionItemOverdue(),
