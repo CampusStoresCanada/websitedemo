@@ -62,6 +62,18 @@ describe("the roster tells you who can actually act", () => {
     expect(loader).toContain("outstandingIds.filter((id) => !mineIds.has(id))");
   });
 
+  it("offers the company's documents only to the company's own admin", () => {
+    // CSC global admins pass canManageOrganization on every org page, and were
+    // offered "Accept" on a partner's Exhibitor Agreement.
+    expect(loader).toContain("const canSign = auth.ctx.orgAdminOrgIds.includes(organizationId)");
+    expect(view).toContain("!canSign ? (");
+    expect(view).toContain("(canSign ? mine.filter((d) => !d.accepted).length : 0)");
+    // The page reads "signed" the same way the checklist check does: by the
+    // company's admins, never by whoever is looking.
+    expect(loader).toContain("accepted: companySigned.has(v.id)");
+    expect(loader).toContain("orgAdminAcceptedVersionIds(");
+  });
+
   it("never offers the admin a button for someone else's document", () => {
     expect(view).toContain("You can&rsquo;t accept these for someone else");
     // The only accept call takes a version id and records for the signed-in

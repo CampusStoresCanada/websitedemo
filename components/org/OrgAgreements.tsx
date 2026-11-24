@@ -19,13 +19,15 @@ import type { OrgLegalStatus } from "@/lib/conference/org-legal";
  * against the signed-in user and rejects any other.
  */
 export default function OrgAgreements({ status }: { status: OrgLegalStatus }) {
-  const { mine, theirsTitles, people, acceptOwnHref, ownOutstanding } = status;
+  const { mine, canSign, theirsTitles, people, acceptOwnHref, ownOutstanding } = status;
   if (mine.length === 0 && theirsTitles.length === 0) return null;
 
   // The viewer's own attendee agreements count as theirs to sign. Leaving them
   // out made the header say "Nothing for you to sign" above a roster row, with
   // the viewer's own name on it, saying "2 outstanding".
-  const outstandingMine = mine.filter((d) => !d.acceptedByViewer).length + ownOutstanding;
+  // What the company signs is only "yours" if you are its admin. CSC staff
+  // can open this page too; nothing here is theirs to sign.
+  const outstandingMine = (canSign ? mine.filter((d) => !d.accepted).length : 0) + ownOutstanding;
   const peopleOutstanding = people.filter((p) => p.outstanding > 0).length;
 
   return (
@@ -42,7 +44,7 @@ export default function OrgAgreements({ status }: { status: OrgLegalStatus }) {
       {mine.length > 0 && (
         <div className="mt-3 space-y-2">
           {mine.map((doc) => (
-            <DocRow key={doc.versionId} doc={doc} />
+            <DocRow key={doc.versionId} doc={doc} canSign={canSign} />
           ))}
         </div>
       )}
@@ -110,7 +112,7 @@ export default function OrgAgreements({ status }: { status: OrgLegalStatus }) {
   );
 }
 
-function DocRow({ doc }: { doc: OrgLegalStatus["mine"][number] }) {
+function DocRow({ doc, canSign }: { doc: OrgLegalStatus["mine"][number]; canSign: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,7 +164,7 @@ function DocRow({ doc }: { doc: OrgLegalStatus["mine"][number] }) {
           <p className="text-sm font-medium text-gray-900">{doc.title}</p>
           {doc.acceptBy === "both" && (
             <p className="text-xs text-gray-500">
-              You accept this for the company, and everyone attending accepts it too.
+              The company accepts this, and everyone attending accepts it too.
             </p>
           )}
         </div>
@@ -174,10 +176,14 @@ function DocRow({ doc }: { doc: OrgLegalStatus["mine"][number] }) {
           >
             {open ? "Hide" : "Read it"}
           </button>
-          {doc.acceptedByViewer ? (
+          {doc.accepted ? (
             <span className="text-xs font-medium text-green-700">
               Accepted{doc.acceptedAt ? ` ${new Date(doc.acceptedAt).toLocaleDateString("en-CA")}` : ""}
             </span>
+          ) : !canSign ? (
+            // CSC staff see the state, never a button: signing for a company
+            // is its own admin's act.
+            <span className="text-xs text-gray-500">Not yet accepted by their admin</span>
           ) : (
             <button
               type="button"

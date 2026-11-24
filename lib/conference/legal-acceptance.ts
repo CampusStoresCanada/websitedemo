@@ -16,6 +16,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/database.types";
 import { loadSeatHoldings } from "@/lib/conference/seats";
 import { getProgramsConfig, resolveConferenceTier } from "@/lib/policy/engine";
+import { inForceOrgLinkFilter } from "@/lib/auth/org-link";
 import {
   isLegallyExempt,
   requiredPolicyEntityIds,
@@ -254,19 +255,109 @@ export async function personOwedAgreements(
 }
 
 /**
- * Org-level rollup for the checklist engine: has every one of this org's
+ * What an organisation still has to sign AS A COMPANY: the documents only the
+ * buyer accepts (`accept_by: "buyer"`). On CSC 2027 that is the Exhibitor &
+ * Booth Agreement, required of an org holding an exhibitor staff registration,
+ * so members never owe anything here. Returns the owed version ids.
+ *
+ * ⛔ Signed by the company's own admin, nobody else. An acceptance counts only
+ * from a user who is an org admin of THIS organisation now, by the same
+ * in-force link rule sign-in uses. CSC staff can open every org page, and an
+ * attendee is a person, not the company; neither one's acceptance signs for it.
+ *
+ * ⚠️ "both" documents (Terms & Conditions) are left out on purpose. Each
+ * attendee already accepts them for themselves, and counting the company's
+ * copy too would reopen this task for members whose admin is not attending
+ * (11 member orgs when this was written, 2026-11-24).
+ */
+export async function orgCompanyAgreementsOwed(
+  db: AdminClient,
+  conferenceId: string,
+  organizationId: string
+): Promise<string[]> {
+  const [audienceSourceRoles, policies, { data: heldRows }] = await Promise.all([
+    audienceForOrg(db, organizationId),
+    loadPolicyTargeting(db, conferenceId),
+    db
+      .from("entity_balances")
+      .select("entity_id")
+      .eq("conference_id", conferenceId)
+      .eq("organization_id", organizationId),
+  ]);
+  const registrant: Registrant = {
+    audienceSourceRoles,
+    heldEntityIds: [...new Set((heldRows ?? []).map((r) => r.entity_id).filter((id): id is string => !!id))],
+    role: "buyer",
+  };
+  const required = requiredPolicyEntityIds(policies, registrant);
+  const companyPolicyIds = new Set(
+    policies
+      .filter((p) => p.acceptBy === "buyer" && required.has(p.policyEntityId))
+      .map((p) => p.policyEntityId)
+  );
+  if (companyPolicyIds.size === 0) return [];
+
+  const { data: current } = await loadCurrentLegalVersions(db, conferenceId);
+  const versionIds = current
+    .filter((v) => v.policy_entity_id && companyPolicyIds.has(v.policy_entity_id))
+    .map((v) => v.id);
+  if (versionIds.length === 0) return [];
+
+  const signedIds = await orgAdminAcceptedVersionIds(db, organizationId, versionIds);
+  return versionIds.filter((id) => !signedIds.has(id));
+}
+
+/**
+ * Which of these document versions the company has accepted: accepted by a
+ * user who is an org admin of this organisation now, by the same in-force
+ * link rule sign-in uses. The one reading of "signed for the company", for
+ * the checklist check and the org page alike.
+ */
+export async function orgAdminAcceptedVersionIds(
+  db: AdminClient,
+  organizationId: string,
+  versionIds: string[]
+): Promise<Set<string>> {
+  if (versionIds.length === 0) return new Set();
+  const { data: admins } = await db
+    .from("user_organizations")
+    .select("user_id")
+    .eq("organization_id", organizationId)
+    .eq("role", "org_admin")
+    .eq("status", "active")
+    .or(inForceOrgLinkFilter());
+  const adminIds = [...new Set((admins ?? []).map((a) => a.user_id).filter((id): id is string => !!id))];
+  if (adminIds.length === 0) return new Set();
+
+  const { data: signed } = await db
+    .from("legal_acceptances")
+    .select("legal_version_id")
+    .in("user_id", adminIds)
+    .in("legal_version_id", versionIds);
+  return new Set((signed ?? []).map((s) => s.legal_version_id));
+}
+
+/**
+ * Org-level rollup for the checklist engine: has the company signed what it
+ * signs (orgCompanyAgreementsOwed), and has every one of this org's
  * registered people (who have a platform account — an unassigned/imported
  * seat with no user_id can't have accepted anything, so it counts as
  * incomplete) accepted everything the catalog policy graph requires of them.
  * Mirrors getPersonAssigneeLegalGate's per-person registrant construction
  * (lib/actions/conference-legal.ts), just aggregated across the whole org
  * instead of gating one scanned attendee.
+ *
+ * ⛔ Until 2026-11-24 this read only the attendees (role "assignee"), so the
+ * Exhibitor & Booth Agreement, accept_by "buyer", was never checked even
+ * though the task asked partners to sign it.
  */
 export async function computeOrgLegalCompleteness(
   db: AdminClient,
   conferenceId: string,
   organizationId: string
 ): Promise<boolean> {
+  if ((await orgCompanyAgreementsOwed(db, conferenceId, organizationId)).length > 0) return false;
+
   const { data: people } = await db
     .from("conference_people")
     .select("id")

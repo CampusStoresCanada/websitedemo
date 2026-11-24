@@ -2,7 +2,7 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuthenticated, canManageOrganization } from "@/lib/auth/guards";
 import { getProgramsConfig, resolveConferenceTier } from "@/lib/policy/engine";
-import { loadPolicyTargeting } from "./legal-acceptance";
+import { loadPolicyTargeting, orgAdminAcceptedVersionIds } from "./legal-acceptance";
 import { requiredPolicyEntityIds } from "./legal-policies";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
@@ -31,7 +31,9 @@ export type OrgLegalDoc = {
   content: string;
   /** buyer | assignee | both | null (unmanaged — treated as everyone's) */
   acceptBy: string | null;
-  acceptedByViewer: boolean;
+  /** Signed for the company: one of this org's admins has accepted it. */
+  accepted: boolean;
+  /** When the VIEWER accepted it, if they did. */
   acceptedAt: string | null;
 };
 
@@ -46,8 +48,10 @@ export type AssigneeLegalStatus = {
 };
 
 export type OrgLegalStatus = {
-  /** The viewer's own to accept — buyer and both. */
+  /** What the company signs: buyer and both. Only an admin of this org can. */
   mine: OrgLegalDoc[];
+  /** The viewer is an admin of THIS organisation, so they may sign for it. */
+  canSign: boolean;
   /** Titles each attendee accepts for themselves. */
   theirsTitles: string[];
   people: AssigneeLegalStatus[];
@@ -112,7 +116,7 @@ export async function loadOrgLegalStatus(
     if (!latestByType.has(v.document_type)) latestByType.set(v.document_type, v);
   }
   if (latestByType.size === 0) {
-    return { mine: [], theirsTitles: [], people: [], acceptOwnHref: null, ownOutstanding: 0 };
+    return { mine: [], canSign: false, theirsTitles: [], people: [], acceptOwnHref: null, ownOutstanding: 0 };
   }
 
   const { data: org } = await db
@@ -172,6 +176,24 @@ export async function loadOrgLegalStatus(
     (mineAccepted ?? []).map((a) => [a.legal_version_id, a.accepted_at as string | null])
   );
 
+  /*
+    ⛔ Only this organisation's own admin signs for it.
+
+    canManageOrganization also lets every CSC global admin open this page, and
+    they were offered the same Accept button "for the company". Pressing it
+    would have recorded CSC staff as signing a partner's Exhibitor Agreement.
+    They now see whether it is signed, with nothing to press.
+  */
+  const canSign = auth.ctx.orgAdminOrgIds.includes(organizationId);
+  // Signed for the company = accepted by one of ITS admins, the same reading
+  // the checklist check uses. Not the viewer's own record: shown to CSC staff,
+  // that said "Not yet accepted by their admin" about the staff member.
+  const companySigned = await orgAdminAcceptedVersionIds(
+    db,
+    organizationId,
+    [...latestByType.values()].map((v) => v.id)
+  );
+
   const mine: OrgLegalDoc[] = [];
   const theirsTitles: string[] = [];
 
@@ -193,7 +215,10 @@ export async function loadOrgLegalStatus(
       title,
       content: v.content ?? "",
       acceptBy,
-      acceptedByViewer: acceptedAtByVersion.has(v.id),
+      // The company's document: signed once ANY of its admins has, read the
+      // same way as the checklist check, so the page and the reminder cannot
+      // disagree about whether it is done.
+      accepted: companySigned.has(v.id),
       acceptedAt: acceptedAtByVersion.get(v.id) ?? null,
     });
     // "both" also lands on every attendee, so it belongs in their list too.
@@ -251,7 +276,8 @@ export async function loadOrgLegalStatus(
   // own attendee list. One acceptance clears it in both places, so the header
   // must not count it twice: measured on the test partner, "5 for you to read
   // and accept" when there were four documents.
-  const mineIds = new Set(mine.map((d) => d.versionId));
+  // Only when the viewer signs for the company is `mine` counted at all.
+  const mineIds = new Set(canSign ? mine.map((d) => d.versionId) : []);
   let ownOutstanding = 0;
 
   const people: AssigneeLegalStatus[] = (peopleRows ?? [])
@@ -283,5 +309,5 @@ export async function loadOrgLegalStatus(
     ? `/conference/${instance.year}/${instance.edition_code}/welcome`
     : null;
 
-  return { mine, theirsTitles, people, acceptOwnHref, ownOutstanding };
+  return { mine, canSign, theirsTitles, people, acceptOwnHref, ownOutstanding };
 }
