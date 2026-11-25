@@ -55,6 +55,7 @@ import {
 import type { ReminderPhase } from "./config";
 import { buildAgmScript } from "./documents/agm-script";
 import { buildAgmPackage, type AgmPackage } from "./documents/agm-package";
+import { getMeetingReports, type MeetingReportState } from "@/lib/board/meeting-reports";
 import {
   buildResultsAnnouncement,
   type ResultsAnnouncement,
@@ -3854,6 +3855,7 @@ export async function getAgmPackageState(slug: string): Promise<
   | (AgmPackage & {
       meetingId: string | null;
       financialDocumentId: string | null;
+      reports: MeetingReportState[];
     })
   | null
 > {
@@ -3904,10 +3906,18 @@ export async function getAgmPackageState(slug: string): Promise<
     }
   }
 
+  const reports = meeting?.id ? await getMeetingReports(meeting.id as string) : [];
+
   const candidates = await getBallotCandidates(election);
   const nominationsClosed = !["draft", "nominating"].includes(election.status);
 
   const pkg = buildAgmPackage({
+    reports: reports.map((r) => ({
+      key: r.type,
+      title: r.label,
+      filename: r.document?.title ?? null,
+      waitingOn: r.task?.assigneeNames.join(" and ") || null,
+    })),
     cycleYear: election.cycleYear,
     agmDate: election.schedule.agmDate,
     // Matches getAgmScript: CSC's year ends 31 August before the AGM.
@@ -3924,7 +3934,7 @@ export async function getAgmPackageState(slug: string): Promise<
     proxyFormSentAt: (meeting?.proxy_form_sent_at as string) ?? null,
   });
 
-  return { ...pkg, meetingId: meeting?.id ?? null, financialDocumentId };
+  return { ...pkg, meetingId: meeting?.id ?? null, financialDocumentId, reports };
 }
 
 /**
@@ -4020,6 +4030,8 @@ export async function getMemberAgmPackage(
       priorAgmDate: string | null;
       priorMinutesHtml: string | null;
       financials: { filename: string; url: string } | null;
+      /** The officers' reports that have been sent in. Absent ones are simply not listed. */
+      officerReports: { label: string; filename: string; url: string }[];
       report: Awaited<ReturnType<typeof getNominatingCommitteeReport>> | null;
       candidates: BallotCandidate[];
       proxyUrl: string;
@@ -4088,6 +4100,20 @@ export async function getMemberAgmPackage(
     }
   }
 
+  // Same rule as the statements: a short-lived signed URL, only for a caller
+  // already shown to administer an eligible store.
+  const officerReports: { label: string; filename: string; url: string }[] = [];
+  if (!blocked && meeting?.id) {
+    for (const r of await getMeetingReports(meeting.id as string)) {
+      if (!r.document?.storagePath) continue;
+      const { data: signed } = await db.storage
+        .from("board-documents")
+        .createSignedUrl(r.document.storagePath, 3600);
+      if (signed?.signedUrl)
+        officerReports.push({ label: r.label, filename: r.document.title, url: signed.signedUrl });
+    }
+  }
+
   const nominationsClosed = !["draft", "nominating"].includes(election.status);
 
   return {
@@ -4099,6 +4125,7 @@ export async function getMemberAgmPackage(
     priorAgmDate: (prior?.meeting_date as string) ?? null,
     priorMinutesHtml: (prior?.minutes_html as string) ?? null,
     financials,
+    officerReports,
     report: nominationsClosed ? await getNominatingCommitteeReport(slug) : null,
     candidates: election.outcome === "acclaimed" ? [] : await getBallotCandidates(election),
     proxyUrl: `/elections/${slug}/proxy`,

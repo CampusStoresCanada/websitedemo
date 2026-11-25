@@ -25,6 +25,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveNoticeWindow } from "./agm-notice";
 import type { Election, ScheduledElection } from "./service";
+import { meetingReportMarker, type MeetingReportType } from "@/lib/board/meeting-reports";
 
 /**
  * When notice of the AGM should GO OUT — the first day in the window on which
@@ -47,6 +48,7 @@ function proxyFormDue(election: ScheduledElection): string {
 export type ElectionRoleKey =
   | "executive_director"
   | "president"
+  | "treasurer"
   | "past_president"
   | "nominating_committee_chair";
 
@@ -58,6 +60,20 @@ export interface ElectionTaskTemplate {
   dueOn: (election: ScheduledElection) => string;
   /** Preferred owner first; later entries are fallbacks if the office is vacant. */
   owners: ElectionRoleKey[];
+  /**
+   * The report this item collects. Its own link then takes the file, and
+   * attaching it is what completes the item (lib/board/meeting-reports.ts).
+   */
+  report?: MeetingReportType;
+}
+
+/**
+ * When the meeting's papers are wanted: two weeks ahead, so they are in the
+ * members' package while there is still time to read them.
+ */
+function papersDue(election: ScheduledElection): string {
+  const [y, m, d] = election.schedule.agmDate.slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - 14)).toISOString().slice(0, 10);
 }
 
 /**
@@ -150,6 +166,32 @@ export const ELECTION_TASKS: ElectionTaskTemplate[] = [
     owners: ["executive_director"],
   },
   {
+    key: "agm_financial_statements",
+    title: "Get the reviewed financial statements in for the {year} annual general meeting",
+    description:
+      "The meeting receives and approves the reviewed statements, so members have to be able to read them beforehand. They come from the public accountant, and nothing here can produce them.\n\nThey are the one paper the members' package is held incomplete for. It can still be sent without them, but members are then told the statements are still to come.\n\nHOW: send the reviewed statements to the Executive Director, who attaches them on the meeting under Admin \u2192 AGM & Members' Meetings. Mark this item complete once they have gone.",
+    dueOn: (e) => papersDue(e),
+    owners: ["treasurer", "executive_director"],
+  },
+  {
+    key: "president_report",
+    title: "Send in the President's report for the {year} annual general meeting",
+    description:
+      "The President's report is given at the meeting. A written copy sent ahead goes into the members' package beside the agenda and the statements, and the minutes can then quote it instead of reconstructing it from the recording.\n\nHOW: open this item's link and attach the report as a PDF or a Word document. Attaching it is what completes the item. It shows in the members' package straight away, and sending a newer copy replaces it.\n\nThe package does not wait for it. If the report is not in when the package goes out, the package goes without it and the report appears on the same page when it arrives.",
+    dueOn: (e) => papersDue(e),
+    owners: ["president"],
+    report: "president_report",
+  },
+  {
+    key: "treasurer_report",
+    title: "Send in the Treasurer's report for the {year} annual general meeting",
+    description:
+      "The Treasurer's report is given at the meeting, alongside the reviewed statements. A written copy sent ahead goes into the members' package, and the minutes can then quote it instead of reconstructing it from the recording.\n\nHOW: open this item's link and attach the report as a PDF or a Word document. Attaching it is what completes the item. It shows in the members' package straight away, and sending a newer copy replaces it.\n\nThe package does not wait for it. If the report is not in when the package goes out, the package goes without it and the report appears on the same page when it arrives.",
+    dueOn: (e) => papersDue(e),
+    owners: ["treasurer"],
+    report: "treasurer_report",
+  },
+  {
     key: "certify_result",
     title: "Seal the {year} ballots, count, and certify the result",
     description:
@@ -188,18 +230,29 @@ export interface MintedTask {
   created: boolean;
 }
 
-/** Current holder of an office, if there is one. */
+/**
+ * Current holder of an office, if there is one.
+ *
+ * "Current" is the register's own test (holdsOn in lib/governance/register.ts):
+ * the term has started and its end, which is EXCLUSIVE, has not been reached.
+ * This used to ask for a term with no end date at all. Offices are now recorded
+ * as running to the next annual general meeting, so that found nobody but the
+ * Executive Director, and every item meant for the President or the Treasurer
+ * was raised with no owner.
+ */
 async function resolveRoleHolder(
   bodyId: string,
   roleKey: ElectionRoleKey
 ): Promise<{ profileId: string; name: string } | null> {
   const db = createAdminClient();
+  const today = new Date().toISOString().slice(0, 10);
   const { data } = await db
     .from("governance_role_assignments")
     .select("person_profile_id, profiles:person_profile_id(display_name)")
     .eq("body_id", bodyId)
     .eq("role_key", roleKey)
-    .is("term_end", null)
+    .lte("term_start", today)
+    .or(`term_end.is.null,term_end.gt.${today}`)
     .limit(1);
 
   const row = data?.[0];
@@ -293,7 +346,12 @@ export async function mintElectionActionItems(
         .eq("id", existing[0].id as string);
     }
 
-    if (!alreadyThere && !options.dryRun && meeting) {
+    // A report is filed against the members' meeting itself, so without one
+    // there is nowhere for the item's link to put the file.
+    const marker = task.report && election.meetingId ? meetingReportMarker(election.meetingId, task.report) : null;
+    const nowhereToFile = Boolean(task.report) && !marker;
+
+    if (!alreadyThere && !options.dryRun && meeting && !nowhereToFile) {
       const { data: last } = await db
         .from("board_action_items")
         .select("sort_order")
@@ -310,6 +368,7 @@ export async function mintElectionActionItems(
         due_date: dueDate,
         sort_order: ((last?.sort_order as number) ?? -1) + 1,
         source: "manual",
+        ...(marker ? { source_excerpt: marker } : {}),
       });
       created = !error;
     }
@@ -320,7 +379,9 @@ export async function mintElectionActionItems(
       dueDate,
       meetingDate: meeting?.date ?? null,
       assignedTo: holder && usedRole ? { role: usedRole, name: holder.name } : null,
-      unassignedReason: holder
+      unassignedReason: nowhereToFile
+        ? "This election is not connected to a members' meeting, so there is nowhere to file the report. Connect the meeting and raise the items again."
+        : holder
         ? undefined
         : `No current holder of: ${task.owners.join(", ")}. The item is still on the board's list, unassigned.`,
       created: created || (alreadyThere ? false : created),

@@ -10,7 +10,27 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export const BOARD_DOCUMENTS_BUCKET = "board-documents";
 
-export type BoardDocumentType = "agenda" | "minutes" | "financials" | "other";
+export type BoardDocumentType =
+  | "agenda"
+  | "minutes"
+  | "financials"
+  | "president_report"
+  | "treasurer_report"
+  | "other";
+
+/** What the bucket accepts for a meeting document, and the size it stops at. */
+export const BOARD_DOCUMENT_MAX_BYTES = 52428800; // 50 MB, the bucket's own limit
+export const BOARD_DOCUMENT_MIME_TYPES = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "image/jpeg",
+  "image/png",
+];
 
 export interface StoredBoardDocument {
   id: string;
@@ -49,6 +69,25 @@ export async function storeBoardDocument(
     return { error: "Upload failed" };
   }
 
+  const recorded = await recordBoardDocument({ ...input, storagePath: path });
+  if ("error" in recorded) {
+    // Roll back storage upload
+    await db.storage.from(BOARD_DOCUMENTS_BUCKET).remove([path]);
+  }
+  return recorded;
+}
+
+/**
+ * Record a file that is ALREADY in the bucket against its meeting.
+ *
+ * storeBoardDocument ends here, and so does a file the browser sent straight
+ * to storage on a signed upload. One insert, so a document is the same row
+ * however its bytes arrived.
+ */
+export async function recordBoardDocument(
+  input: Omit<StoreBoardDocumentInput, "body" | "extension"> & { storagePath: string },
+): Promise<{ doc: StoredBoardDocument } | { error: string }> {
+  const db = createAdminClient();
   const { data: doc, error: insertError } = await db
     .from("board_documents")
     .insert({
@@ -56,7 +95,7 @@ export async function storeBoardDocument(
       title: input.title,
       document_type: input.documentType,
       context: "meeting",
-      storage_path: path,
+      storage_path: input.storagePath,
       mime_type: input.mimeType,
       file_size_bytes: input.sizeBytes,
       uploaded_by: input.uploadedBy,
@@ -66,11 +105,7 @@ export async function storeBoardDocument(
     .select("id, title, document_type, mime_type, file_size_bytes, storage_path, created_at")
     .single();
 
-  if (insertError || !doc) {
-    // Roll back storage upload
-    await db.storage.from(BOARD_DOCUMENTS_BUCKET).remove([path]);
-    return { error: "Failed to save document record" };
-  }
+  if (insertError || !doc) return { error: "Failed to save document record" };
 
   return { doc };
 }

@@ -45,7 +45,10 @@ import MeetingPurpose from "@/components/admin/members-meetings/MeetingPurpose";
 import { DateTimeRange } from "@/components/ui/LocalDate";
 import { getMembersMeetingView } from "@/lib/governance/members-meeting-view";
 import { asOfDate, disableActions } from "@/lib/elections/preview";
-import { publishMembersMeetingEventAction } from "@/lib/actions/members-meetings";
+import {
+  publishMembersMeetingEventAction,
+  removeMeetingReportAction,
+} from "@/lib/actions/members-meetings";
 import {
   sendCallForNominationsAction,
   circulateBallotsAction,
@@ -260,6 +263,12 @@ export default async function MembersMeetingPage({
     redirect(
       `${back}${r.ok ? "?uploaded=1" : `?packageError=${encodeURIComponent(r.error ?? "")}`}`,
     );
+  }
+
+  async function removeReport(formData: FormData) {
+    "use server";
+    const r = await removeMeetingReportAction(id, String(formData.get("documentId") ?? ""));
+    redirect(`${back}${r.ok ? "" : `?packageError=${encodeURIComponent(r.error ?? "")}`}`);
   }
 
   async function generateAgenda(formData: FormData) {
@@ -682,6 +691,15 @@ export default async function MembersMeetingPage({
             hasMeeting={agmPackage.meetingId !== null}
             financialsSupplied={agmPackage.financialDocumentId !== null}
             upload={uploadFinancials}
+            reports={agmPackage.reports.map((r) => ({
+              key: r.type,
+              label: r.label,
+              documentId: r.document?.id ?? null,
+              filename: r.document?.title ?? null,
+              taskUrl: r.task ? `/api/board/action/${r.task.completeToken}` : null,
+              askedOf: r.task?.assigneeNames ?? [],
+            }))}
+            removeReport={removeReport}
             generateAgenda={generateAgenda}
             agendaSupplied={
               agmPackage.items.find((i) => i.key === "agenda")?.state ===

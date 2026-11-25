@@ -4,22 +4,16 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logAuditEventSafe } from "@/lib/ops/audit";
-import { storeBoardDocument, BOARD_DOCUMENTS_BUCKET as BUCKET, type BoardDocumentType } from "@/lib/board/documents";
+import {
+  storeBoardDocument,
+  BOARD_DOCUMENTS_BUCKET as BUCKET,
+  BOARD_DOCUMENT_MAX_BYTES as MAX_BYTES,
+  BOARD_DOCUMENT_MIME_TYPES as ALLOWED_MIME,
+  type BoardDocumentType,
+} from "@/lib/board/documents";
 import { exportBoardMeeting } from "@/lib/board/docx-export";
 import { raiseAlertIfNotOpen } from "@/lib/ops/alerts";
 
-const MAX_BYTES = 52428800; // 50 MB (matches bucket limit)
-const ALLOWED_MIME = [
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-powerpoint",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "image/jpeg",
-  "image/png",
-];
 
 export type { BoardDocumentType };
 

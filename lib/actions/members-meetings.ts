@@ -32,6 +32,7 @@ import {
   wallTimeAtMeetingZone,
 } from "@/lib/governance/members-meetings";
 import { getMembersMeeting } from "@/lib/governance/members-meetings-service";
+import { removeMeetingReport } from "@/lib/board/meeting-reports";
 
 export type ActionResult = { ok: true; meetingId?: string } | { ok: false; error: string };
 
@@ -398,5 +399,30 @@ export async function saveMembersMeetingPurposeAction(
   revalidate(meetingId);
   // The public event page renders this, so its cache has to go too.
   if (meeting.event?.slug) revalidatePath(`/events/${meeting.event.slug}`);
+  return { ok: true, meetingId };
+}
+
+/**
+ * Take an officer's report back out of the meeting's package: the wrong file,
+ * or one that should not have been sent. The item that asked for it reopens.
+ */
+export async function removeMeetingReportAction(
+  meetingId: string,
+  documentId: string
+): Promise<ActionResult> {
+  const auth = await requireBoardStaff();
+  if (!auth.ok) return auth;
+
+  const removed = await removeMeetingReport(documentId);
+  if ("error" in removed) return { ok: false, error: removed.error };
+
+  await logAuditEventSafe({
+    actorId: auth.userId,
+    action: "members_meeting.report_removed",
+    entityType: "board_meeting",
+    entityId: meetingId,
+    details: { documentId },
+  });
+  revalidate(meetingId);
   return { ok: true, meetingId };
 }

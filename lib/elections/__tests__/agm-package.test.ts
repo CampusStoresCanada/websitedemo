@@ -136,3 +136,28 @@ describe("buildAgmPackage — what it tells the person holding it", () => {
     }
   });
 });
+
+describe("buildAgmPackage — officers' reports", () => {
+  const asked = [
+    { key: "president_report", title: "President's report", filename: null, waitingOn: "Pat Lee" },
+    { key: "treasurer_report", title: "Treasurer's report", filename: "treasurer.pdf", waitingOn: null },
+  ];
+
+  it("never holds the package for a report that has not come in", () => {
+    const pkg = buildAgmPackage(input({ reports: asked }));
+    expect(pkg.complete).toBe(true);
+    expect(pkg.outstanding).toEqual([]);
+  });
+
+  it("says who was asked while it waits, and shows the file once it is in", () => {
+    const pkg = buildAgmPackage(input({ reports: asked }));
+    const president = pkg.items.find((i) => i.key === "president_report");
+    const treasurer = pkg.items.find((i) => i.key === "treasurer_report");
+    expect(president).toMatchObject({ state: "expected", waitingOn: "Pat Lee", source: null });
+    expect(treasurer).toMatchObject({ state: "supplied", waitingOn: null, source: "treasurer.pdf" });
+  });
+
+  it("lists no report nobody could be asked for", () => {
+    expect(buildAgmPackage(input()).items.some((i) => i.key === "president_report")).toBe(false);
+  });
+});

@@ -164,6 +164,17 @@ export default async function AgmPackagePage({
           )}
         </Section>
 
+        {pkg.officerReports.map((r) => (
+          <Section key={r.label} title={r.label} note="Given at the meeting">
+            <a
+              href={r.url}
+              className="inline-block rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-900 hover:bg-gray-50"
+            >
+              Open {r.filename}
+            </a>
+          </Section>
+        ))}
+
         <Section title="Report of the nominating committee" note="By-Law Part V">
           {pkg.report ? (
             // The generator already produces the report's own HTML; rebuilding

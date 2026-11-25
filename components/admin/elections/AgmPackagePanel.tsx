@@ -17,6 +17,7 @@ const STATE_STYLE: Record<PackageItem["state"], { dot: string; label: string }> 
   missing: { dot: "bg-red-500", label: "Outstanding" },
   supplied: { dot: "bg-green-600", label: "Supplied" },
   generated: { dot: "bg-green-600", label: "Generated" },
+  expected: { dot: "bg-amber-500", label: "Asked for" },
   not_applicable: { dot: "bg-gray-300", label: "Not needed" },
 };
 
@@ -37,6 +38,12 @@ function Item({ item }: { item: PackageItem }) {
         {item.state === "missing" && item.waitingOn && (
           <p className="mt-0.5 text-xs text-red-700">Waiting on {item.waitingOn}.</p>
         )}
+        {item.state === "expected" && (
+          <p className="mt-0.5 text-xs text-amber-700">
+            {item.waitingOn ? `Asked of ${item.waitingOn}.` : "Nobody has been asked for it yet."} The
+            package goes out without it.
+          </p>
+        )}
         {item.source && <p className="mt-0.5 text-xs text-gray-600">{item.source}</p>}
       </div>
     </li>
@@ -51,6 +58,8 @@ export default function AgmPackagePanel({
   hasMeeting,
   financialsSupplied,
   upload,
+  reports = [],
+  removeReport,
   generateAgenda,
   agendaSupplied,
   send,
@@ -69,6 +78,17 @@ export default function AgmPackagePanel({
   hasMeeting: boolean;
   financialsSupplied: boolean;
   upload: (formData: FormData) => Promise<void>;
+  /** The officers' reports: what has come in and the item that asked for each. */
+  reports?: {
+    key: string;
+    label: string;
+    documentId: string | null;
+    filename: string | null;
+    /** The asking item's own link, which is also where a report is attached. */
+    taskUrl: string | null;
+    askedOf: string[];
+  }[];
+  removeReport?: (formData: FormData) => Promise<void>;
   generateAgenda: (formData: FormData) => Promise<void>;
   agendaSupplied: boolean;
   send: (formData: FormData) => Promise<void>;
@@ -189,6 +209,53 @@ export default function AgmPackagePanel({
           </form>
         )}
       </div>
+
+      {reports.length > 0 && (
+        <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 px-4 py-3">
+          <p className="text-sm font-medium text-gray-900">Officers&apos; reports</p>
+          <p className="mt-0.5 text-xs text-gray-600">
+            Given at the meeting. Each is asked for on the board&apos;s action list, and the
+            officer attaches it from that item&apos;s own link. The package shows a report as soon
+            as it arrives and is never held for one.
+          </p>
+          <ul className="mt-3 divide-y divide-gray-200">
+            {reports.map((r) => (
+              <li key={r.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-sm">
+                <span className="font-medium text-gray-900">{r.label}</span>
+                <span className="text-xs text-gray-600">
+                  {r.filename
+                    ? `In the package: ${r.filename}`
+                    : r.askedOf.length > 0
+                      ? `Asked of ${r.askedOf.join(" and ")}, not in yet`
+                      : r.taskUrl
+                        ? "Asked for, with nobody assigned"
+                        : "Not asked for yet. Raise the election's action items to ask."}
+                </span>
+                <span className="ml-auto flex items-center gap-3">
+                  {r.taskUrl && (
+                    <a
+                      href={r.taskUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs font-medium text-[#163D6D] hover:underline"
+                    >
+                      {r.filename ? "Replace it" : "Attach it for them"}
+                    </a>
+                  )}
+                  {r.documentId && removeReport && (
+                    <form action={removeReport}>
+                      <input type="hidden" name="documentId" value={r.documentId} />
+                      <button type="submit" className="text-xs font-medium text-red-700 hover:underline">
+                        Remove
+                      </button>
+                    </form>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <details className="mt-4">
         <summary className="cursor-pointer text-xs font-medium text-gray-600">

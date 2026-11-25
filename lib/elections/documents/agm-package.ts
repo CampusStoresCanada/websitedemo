@@ -22,6 +22,8 @@ export type PackageItemState =
   | "supplied"
   /** Required and not here yet. */
   | "missing"
+  /** Asked of somebody and not here yet. The package does not wait for it. */
+  | "expected"
   /** Not required for this meeting. */
   | "not_applicable";
 
@@ -59,6 +61,11 @@ export interface AgmPackageInput {
   outcome: "acclaimed" | "balloted" | null;
   /** Proxy form is a Part VII S7 obligation with its own 30-day deadline. */
   proxyFormSentAt: string | null;
+  /**
+   * Reports an officer gives at the meeting (lib/board/meeting-reports.ts).
+   * In the package when they arrive; never something it is held for.
+   */
+  reports?: { key: string; title: string; filename: string | null; waitingOn: string | null }[];
 }
 
 export interface AgmPackage {
@@ -136,6 +143,19 @@ export function buildAgmPackage(input: AgmPackageInput): AgmPackage {
       : `${input.publicAccountant}, then upload here`,
     source: input.financialStatementsFilename,
   });
+
+  // Given aloud at the meeting. A written copy is a courtesy to members and a
+  // help to the minutes, so a missing one is "expected", never "missing".
+  for (const report of input.reports ?? []) {
+    items.push({
+      key: report.key,
+      title: report.title,
+      state: report.filename ? "supplied" : "expected",
+      because: "Given at the meeting. A written copy goes to members when it is sent in ahead.",
+      waitingOn: report.filename ? null : report.waitingOn,
+      source: report.filename,
+    });
+  }
 
   items.push({
     key: "nominating_report",

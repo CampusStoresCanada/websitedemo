@@ -90,11 +90,13 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   agenda:     "Agenda",
   minutes:    "Minutes",
   financials: "Financials",
+  president_report: "President's report",
+  treasurer_report: "Treasurer's report",
   renewals: "Renewals",
   other:      "Other",
 };
 
-const DOC_TYPE_ORDER = ["agenda", "minutes", "financials", "other"];
+const DOC_TYPE_ORDER = ["agenda", "minutes", "financials", "president_report", "treasurer_report", "other"];
 
 function fileIcon(mimeType: string | null): string {
   if (!mimeType) return "📄";
