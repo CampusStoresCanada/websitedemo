@@ -51,6 +51,20 @@ export function parseMeetingReportMarker(
   return { meetingId: m[1], type: m[2] as MeetingReportType };
 }
 
+/**
+ * What an item's own link is called in a message about it. A report item's
+ * link takes a file, so calling it "Mark complete" would send its owner to a
+ * page that asks for something else.
+ */
+export function actionLinkWording(sourceExcerpt: string | null | undefined): {
+  button: string;
+  plain: string;
+} {
+  return parseMeetingReportMarker(sourceExcerpt)
+    ? { button: "📎 Attach the report", plain: "Attach the report" }
+    : { button: "✅ Mark as complete", plain: "Mark complete" };
+}
+
 function reportFolder(meetingId: string, type: MeetingReportType): string {
   return `meetings/${meetingId}/${type}`;
 }

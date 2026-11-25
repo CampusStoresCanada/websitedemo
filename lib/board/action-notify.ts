@@ -10,6 +10,7 @@ import { getCircleGhostClient } from "@/lib/circle/client";
 import { isCircleConfigured } from "@/lib/circle/config";
 import { sendEmail } from "@/lib/email/send";
 import { buildActionIcs } from "@/lib/board/action-ics";
+import { actionLinkWording } from "@/lib/board/meeting-reports";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca";
 
@@ -22,6 +23,8 @@ export interface ActionItemNotifyParams {
   meetingDate:     string;         // YYYY-MM-DD
   assigneeEmails:  string[];
   mode:            "created" | "reminder" | "pre_meeting";
+  /** The item's marker, which decides what its link is called. */
+  sourceExcerpt?:  string | null;
   // For ICS attachment (creation only)
   status?:         string;
   createdAt?:      string;
@@ -57,13 +60,14 @@ function link(label: string, href: string): PMNode {
 
 function buildContent(params: ActionItemNotifyParams): { content: PMNode[]; fallback: string } {
   const { title, description, dueDate, completeToken, meetingDate, mode } = params;
+  const wording = actionLinkWording(params.sourceExcerpt);
 
   const completeUrl = `${APP_URL}/api/board/action/${completeToken}`;
   const icsUrl      = `${APP_URL}/api/board/action/${completeToken}/ics`;
   const dueLine     = dueDate ? `Due: ${dueDate}` : "No due date set";
 
   const gcalTitle   = encodeURIComponent(title);
-  const gcalDetails = encodeURIComponent(`${description ?? ""}\n\nMark complete: ${completeUrl}`.trim());
+  const gcalDetails = encodeURIComponent(`${description ?? ""}\n\n${wording.plain}: ${completeUrl}`.trim());
   const gcalDates   = dueDate ? `${dueDate.replace(/-/g, "")}/${dueDate.replace(/-/g, "")}` : "";
   const gcalUrl     = dueDate
     ? `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${gcalTitle}&dates=${gcalDates}&details=${gcalDetails}`
@@ -79,9 +83,9 @@ function buildContent(params: ActionItemNotifyParams): { content: PMNode[]; fall
       emptyPara(),
       ...(dueDate ? [para(link("📆 Add to Google Calendar", gcalUrl))] : []),
       para(link("📥 Add to Outlook Tasks / Reminders (.ics)", icsUrl)),
-      para(link("✅ Mark as complete", completeUrl)),
+      para(link(wording.button, completeUrl)),
     ];
-    const fallback = `New action item: ${title}\n${dueLine}\nMark complete: ${completeUrl}`;
+    const fallback = `New action item: ${title}\n${dueLine}\n${wording.plain}: ${completeUrl}`;
     return { content, fallback };
   }
 
@@ -93,9 +97,9 @@ function buildContent(params: ActionItemNotifyParams): { content: PMNode[]; fall
       emptyPara(),
       para(text(dueLine)),
       emptyPara(),
-      para(link("✅ Mark as complete", completeUrl)),
+      para(link(wording.button, completeUrl)),
     ];
-    const fallback = `Reminder: ${title}\n${dueLine}\nMark complete: ${completeUrl}`;
+    const fallback = `Reminder: ${title}\n${dueLine}\n${wording.plain}: ${completeUrl}`;
     return { content, fallback };
   }
 
@@ -107,9 +111,9 @@ function buildContent(params: ActionItemNotifyParams): { content: PMNode[]; fall
     emptyPara(),
     para(text(dueLine)),
     emptyPara(),
-    para(link("✅ Mark as complete", completeUrl)),
+    para(link(wording.button, completeUrl)),
   ];
-  const fallback = `Pre-meeting reminder: ${title}\n${dueLine}\nMark complete: ${completeUrl}`;
+  const fallback = `Pre-meeting reminder: ${title}\n${dueLine}\n${wording.plain}: ${completeUrl}`;
   return { content, fallback };
 }
 
@@ -142,6 +146,7 @@ export async function notifyActionItemAssignees(
           dueDate:       params.dueDate,
           status:        params.status ?? "open",
           completeToken: params.completeToken,
+          linkLabel:     actionLinkWording(params.sourceExcerpt).plain,
           createdAt:     params.createdAt,
         }),
       }]
@@ -209,7 +214,7 @@ function buildEmailHtml(params: ActionItemNotifyParams): string {
     <p style="margin:0 0 24px;">
       <a href="${completeUrl}"
          style="background-color:#163D6D;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;font-weight:600;font-size:14px;">
-        ✅ Mark as Complete
+        ${actionLinkWording(params.sourceExcerpt).button}
       </a>
     </p>
     <p style="margin:0;font-size:12px;color:#9CA3AF;">

@@ -14,15 +14,17 @@ export interface ActionIcsParams {
   status:        string;
   completeToken: string;
   createdAt:     string;          // Supabase timestamptz (may lack Z)
+  /** What the item's link does, when it is not "Mark complete". */
+  linkLabel?:    string;
 }
 
 export function buildActionIcs(params: ActionIcsParams): string {
-  const { id, title, description, dueDate, status, completeToken, createdAt } = params;
+  const { id, title, description, dueDate, status, completeToken, createdAt, linkLabel = "Mark complete" } = params;
 
   const completeUrl     = `${APP_URL}/api/board/action/${completeToken}`;
   const uid             = `action-${id}@campusstores.ca`;
   const now             = formatIcsDateTime(new Date());
-  const descriptionText = [description, `Mark complete: ${completeUrl}`].filter(Boolean).join("\n\n");
+  const descriptionText = [description, `${linkLabel}: ${completeUrl}`].filter(Boolean).join("\n\n");
 
   // Normalize Supabase timestamptz — comes as "2026-05-25 10:00:00", no Z
   const raw    = createdAt;

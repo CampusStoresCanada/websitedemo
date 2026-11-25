@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildActionIcs } from "@/lib/board/action-ics";
+import { actionLinkWording } from "@/lib/board/meeting-reports";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET(
 
   const { data: item } = await db
     .from("board_action_items")
-    .select("id, title, description, due_date, status, complete_token, created_at")
+    .select("id, title, description, due_date, status, complete_token, created_at, source_excerpt")
     .eq("complete_token", token)
     .maybeSingle();
 
@@ -26,7 +27,7 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const ics      = buildActionIcs({ ...item, createdAt: item.created_at, dueDate: item.due_date, completeToken: item.complete_token });
+  const ics      = buildActionIcs({ ...item, createdAt: item.created_at, dueDate: item.due_date, completeToken: item.complete_token, linkLabel: actionLinkWording(item.source_excerpt).plain });
   const filename = `csc-action-${item.id.slice(0, 8)}.ics`;
 
   return new NextResponse(ics, {

@@ -54,3 +54,23 @@ describe("the election's items that collect a report", () => {
     for (const task of ELECTION_TASKS) expect(task.title).toContain("{year}");
   });
 });
+
+describe("what an item's link is called in a reminder", () => {
+  it("says to attach the report for a report item, and to mark complete otherwise", async () => {
+    const { actionLinkWording } = await import("../meeting-reports");
+    expect(actionLinkWording(meetingReportMarker(MEETING, "president_report")).plain).toBe("Attach the report");
+    expect(actionLinkWording(null).plain).toBe("Mark complete");
+    expect(actionLinkWording(`sponsor_post:${MEETING}:2026-09-01`).button).toBe("✅ Mark as complete");
+  });
+
+  it("carries that wording into the calendar file", async () => {
+    const { buildActionIcs } = await import("../action-ics");
+    const ics = buildActionIcs({
+      id: "a", title: "Send in the report", description: null, dueDate: "2027-01-07",
+      status: "open", completeToken: "tok", createdAt: "2026-11-25T00:00:00Z",
+      linkLabel: "Attach the report",
+    });
+    expect(ics).toContain("Attach the report");
+    expect(ics).not.toContain("Mark complete");
+  });
+});
