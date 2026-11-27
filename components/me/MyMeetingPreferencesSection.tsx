@@ -27,7 +27,7 @@ import { loadSeatHoldings, takesMeetings } from "@/lib/conference/seats";
  * invites preferences that can never be honoured.
  *
  * ⛔ Registered is not enough: their pass has to be in the meetings. A
- * Wednesday-only attendee (the NIPSA rate, 2026-11) is going and has no
+ * Wednesday-only attendee (the NISPA rate, 2026-11) is going and has no
  * meetings, so the same reasoning applies. `takesMeetings` is the scheduler's
  * own test, and the checklist task asks the same people (personIdsInTaskScope).
  */

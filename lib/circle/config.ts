@@ -97,7 +97,7 @@ export function getAccessGroupIds(): {
  *
  * ⛔ A Non-Member organisation gets NONE. Before 2026-11 nobody at one could
  * get a login, so `partner ? partner : member` never met one; a conference
- * attendee who is not a member (the NIPSA Wednesday rate) can now, and that
+ * attendee who is not a member (the NISPA Wednesday rate) can now, and that
  * line would have put them in CSC Members with full member access. With no
  * group they see Circle's open spaces, and the conference-pass rule adds them
  * to their conference's space.

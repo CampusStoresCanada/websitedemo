@@ -192,9 +192,9 @@ export function isDirectPurchaseOnly(attributes: Record<string, unknown> | null 
  * Can a signed-out non-member pay for this day pass?
  *
  * A listed pass, or one kept off the page as `direct_purchase_only`, which only
- * a link naming it ever shows (`/attend?offer=<id>`). First used for the NIPSA
- * Wednesday rate, 2026-11: $249 for NIPSA members against $299 for every other
- * non-member. Nothing in our data says who belongs to NIPSA and these buyers
+ * a link naming it ever shows (`/attend?offer=<id>`). First used for the NISPA
+ * Wednesday rate, 2026-11: $249 for NISPA members against $299 for every other
+ * non-member. Nothing in our data says who belongs to NISPA and these buyers
  * have no account, so the link is the gate, the same way a Big Ideas Day link
  * names its prospect.
  *

@@ -428,7 +428,7 @@ const DAY_PASS_CONTACT_TYPE = ["conference"];
  * the pending row stays "paid" so an admin can reconcile manually if minting
  * fails partway.
  *
- * Since 2026-11 (the NIPSA Wednesday rate) the buyer also becomes a real
+ * Since 2026-11 (the NISPA Wednesday rate) the buyer also becomes a real
  * attendee rather than a name on a seat: a contact, the agreements they ticked
  * recorded as acceptances, a login for /me and a Circle account. Their school
  * still does not become a member. Every step after the seat is best-effort, so
@@ -519,7 +519,7 @@ export async function mintProspectiveRegistration(
   /*
     ⛔ The same person buying a second day is ONE attendee. Every checkout
     used to insert a fresh row, which nothing could catch before contact_id was
-    written: a NIPSA Wednesday buyer adding Thursday on the public page (the
+    written: a NISPA Wednesday buyer adding Thursday on the public page (the
     only place a non-member can, see MyConferenceSection) would get two rows,
     two badges and two lines at the desk. In practice only a contact matched by
     name (peopleOnAddress) can already be here.

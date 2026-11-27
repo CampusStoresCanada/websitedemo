@@ -30,7 +30,7 @@ export default async function AttendPage({
   searchParams,
 }: {
   params: Promise<{ year: string; edition: string }>;
-  /** `offer`: a link naming a pass kept off this page (the NIPSA Wednesday rate). See getNonMemberDayPasses. */
+  /** `offer`: a link naming a pass kept off this page (the NISPA Wednesday rate). See getNonMemberDayPasses. */
   searchParams: Promise<{ offer?: string }>;
 }) {
   const { year, edition } = await params;

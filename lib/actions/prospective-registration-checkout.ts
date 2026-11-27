@@ -53,7 +53,7 @@ export async function createProspectiveRegistrationCheckout(params: {
     .eq("conference_id", params.conferenceId)
     .maybeSingle();
 
-  // A pass kept off the page (the NIPSA rate) is payable too: only its link shows it.
+  // A pass kept off the page (the NISPA rate) is payable too: only its link shows it.
   if (!offer || offer.kind !== "registration" || !nonMemberPassPayable(offer)) {
     return { success: false, error: "That registration isn't available." };
   }

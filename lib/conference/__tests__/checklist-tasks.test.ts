@@ -163,7 +163,7 @@ describe("personIdsInTaskScope", async () => {
 
   /**
    * "Who do you want to meet" is for people in the meetings. A Wednesday-only
-   * pass (the NIPSA rate, 2026-11) is in none, so its holder is not asked,
+   * pass (the NISPA rate, 2026-11) is in none, so its holder is not asked,
    * even though the task names no scope of its own.
    */
   it("asks for meeting choices only of a registration that takes meetings", () => {
@@ -177,7 +177,7 @@ describe("personIdsInTaskScope", async () => {
     ]) as unknown as Map<string, BuildEntity>;
     const held = [
       { seatId: "a", entityId: "full", holderPersonId: "delegate" },
-      { seatId: "b", entityId: "wednesday", holderPersonId: "nipsa" },
+      { seatId: "b", entityId: "wednesday", holderPersonId: "nispa" },
       { seatId: "c", entityId: "social", holderPersonId: "guest" },
     ];
     expect(personIdsInTaskScope(held, graph, { check_type: "top_choices_declared" })).toEqual(new Set(["delegate"]));

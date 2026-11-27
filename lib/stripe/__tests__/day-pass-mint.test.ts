@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * A paid non-member day pass (the NIPSA Wednesday rate, 2026-11) must leave a
+ * A paid non-member day pass (the NISPA Wednesday rate, 2026-11) must leave a
  * real attendee behind: a contact, the agreements they ticked, a login for /me
  * and a Circle account, without their school becoming a member, and without
  * ever merging two people who share an address.
@@ -61,7 +61,7 @@ const row = {
   phone: "555-0100",
   dietary_restrictions: null,
   conference_id: "conf-1",
-  offer_entity_id: "nipsa-pass",
+  offer_entity_id: "nispa-pass",
   amount_cents: 24900,
   accepted_document_types: ["privacy_notice", "terms_and_conditions"],
 };
@@ -84,7 +84,7 @@ function dbFor(
     entity_balance_seats: [{ data: null }],
     prospective_registration_payments: [{ data: null }],
     contacts: [{ data: { profile_id: opts.profileId ?? "user-1" } }],
-    conference_entities: [{ data: { name: "Wednesday Day Pass (NIPSA)" } }],
+    conference_entities: [{ data: { name: "Wednesday Day Pass (NISPA)" } }],
   };
   return makeFakeDb(queues, { mint_prospective_registration_purchase: { data: "purchase-1" } });
 }

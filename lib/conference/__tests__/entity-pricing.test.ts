@@ -111,11 +111,11 @@ describe("inventory / availability", () => {
   });
 });
 
-describe("a non-member pass sold only by link (the NIPSA Wednesday rate)", () => {
-  const nipsa = { is_for_sale: false, attributes: { direct_purchase_only: true, direct_purchase_org_ids: [] } };
+describe("a non-member pass sold only by link (the NISPA Wednesday rate)", () => {
+  const nispa = { is_for_sale: false, attributes: { direct_purchase_only: true, direct_purchase_org_ids: [] } };
 
   it("is payable though it is not listed", () => {
-    expect(nonMemberPassPayable(nipsa)).toBe(true);
+    expect(nonMemberPassPayable(nispa)).toBe(true);
     expect(nonMemberPassPayable({ is_for_sale: true, attributes: {} })).toBe(true);
   });
 
@@ -127,7 +127,7 @@ describe("a non-member pass sold only by link (the NIPSA Wednesday rate)", () =>
 
   it("an empty buyer list keeps it off every partner storefront; an absent list would not", () => {
     const partner = { id: "p1", type: "Vendor Partner" };
-    expect(directPurchaseAllowed(nipsa.attributes, partner)).toBe(false);
+    expect(directPurchaseAllowed(nispa.attributes, partner)).toBe(false);
     expect(directPurchaseAllowed({ direct_purchase_only: true }, partner)).toBe(true);
   });
 });

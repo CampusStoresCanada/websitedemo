@@ -96,7 +96,7 @@ export default async function MyConferenceSection() {
     invoice: they paid by card on the public page, which is also where a second
     day is bought (the mint adds it to the same attendee). The cart has never
     billed a Non-Member organisation, and this card offered them back the very
-    Wednesday pass they hold (NIPSA, 2026-11). Tier through audienceForOrg, the
+    Wednesday pass they hold (NISPA, 2026-11). Tier through audienceForOrg, the
     one org-to-tier reader, never a type string.
   */
   const [buyerTier] = await audienceForOrg(db, person.organization_id);

@@ -34,7 +34,7 @@ export function loginSkipReason(params: {
   membershipStatus?: string | null;
   /**
    * The person has just paid for a seat at a conference: a non-member
-   * attendee, like a NIPSA member on the Wednesday rate (2026-11). The seat
+   * attendee, like a NISPA member on the Wednesday rate (2026-11). The seat
    * stands in for a membership. They need a login for /me (agreements, the
    * badge check) and Circle for the conference space, without their school
    * becoming a member. Their organisation is a Non-Member one, which gets no

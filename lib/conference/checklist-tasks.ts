@@ -98,7 +98,7 @@ export type TaskScope = {
  * scope the task was given.
  *
  * The question is about the meetings, so the check type says who it is for. A
- * Wednesday-only pass is in no meeting (the NIPSA rate, 2026-11, and every
+ * Wednesday-only pass is in no meeting (the NISPA rate, 2026-11, and every
  * other Wednesday or Thursday pass), so asking that person for choices invites
  * preferences the scheduler will never read. Stated here rather than as a scope
  * an admin has to remember to set on every such task.
