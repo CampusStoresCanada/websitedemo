@@ -255,7 +255,7 @@ export default async function BenchmarkingCyclePage({
 
   const stagePages: Record<string, { href: string; label: string }[]> = {
     question_review: [{ href: "/benchmarking/review", label: "reviewer's page" }],
-    recipients: [{ href: "/benchmarking/recipients", label: "recipient queue" }],
+    recipients: [{ href: `/benchmarking/recipients?year=${year}`, label: "recipient queue" }],
     appoint_testers: [{ href: "/benchmarking/survey", label: "survey they will open" }],
     beta: [
       { href: "/benchmarking/survey", label: "survey" },
@@ -400,7 +400,7 @@ export default async function BenchmarkingCyclePage({
 
   const timelineActions: Record<string, ((formData: FormData) => Promise<void>) | string | undefined> = {
     openReview: `/benchmarking/admin/${year}/review`,
-    openQueue: "/benchmarking/recipients",
+    openQueue: `/benchmarking/recipients?year=${year}`,
 
     startBeta: move("beta"),
     openSurvey: move("open"),

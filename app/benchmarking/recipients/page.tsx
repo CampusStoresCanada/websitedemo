@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuthenticated, isGlobalAdmin } from "@/lib/auth/guards";
 import { loginWithNext } from "@/lib/auth/login-redirect";
@@ -21,9 +21,14 @@ export const metadata = {
  * See lib/benchmarking/comparison.ts for the other map.
  */
 
-export default async function RecipientsPage() {
+export default async function RecipientsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ year?: string }>;
+}) {
+  const { year } = await searchParams;
   const auth = await requireAuthenticated();
-  if (!auth.ok) redirect(loginWithNext("/benchmarking/recipients"));
+  if (!auth.ok) redirect(loginWithNext("/benchmarking/recipients", { year }));
 
   const { supabase, userId, globalRole, capabilities } = auth.ctx;
   const admin = isGlobalAdmin(globalRole);
@@ -34,9 +39,29 @@ export default async function RecipientsPage() {
   const { data: surveys } = (await (supabase as any)
     .from("benchmarking_surveys")
     .select("id, title, fiscal_year, status")
-    .order("fiscal_year", { ascending: false })
-    .limit(1)) as { data: any[] | null };
-  const survey = surveys?.[0] ?? null;
+    .order("fiscal_year", { ascending: false })) as { data: any[] | null };
+
+  /*
+    ⛔ Which cycle, not whichever survey sorted first.
+
+    This took the newest survey of any status. The moment next year's DRAFT
+    existed, the live cycle's recipients vanished from the only page that can
+    change them: on 2026-11-27, with FY2026 open and stores still filing, a
+    store's wrong respondent could not be put right here because the page
+    showed FY2027's empty queue.
+
+    A year in the link wins (the cycle page passes its own), and a year with no
+    cycle is a 404 rather than a quiet fall back to another one. With no year,
+    the survey that is collecting, the same rule /benchmarking/survey uses,
+    then the newest of any status for the stretch between cycles when the
+    draft is the only one with work to do.
+  */
+  const all = (surveys ?? []) as { id: string; title: string; fiscal_year: number; status: string }[];
+  const survey = year
+    ? all.find((s) => String(s.fiscal_year) === year) ?? null
+    : all.find((s) => s.status === "beta" || s.status === "open") ?? all[0] ?? null;
+
+  if (year && !survey) notFound();
 
   if (!survey) {
     return (
@@ -105,6 +130,21 @@ export default async function RecipientsPage() {
     organizationIds: orgIds,
     fields:
       "id, organization_id, name, role_title, work_email, email, is_primary, profile_id",
+    /*
+      ⛔ Being unlisted in the directory is not being unreachable.
+
+      `hidden` is a person's choice about the website and the printed book. It
+      was also dropping them from this queue, and a card whose recipient is not
+      in its list falls back to showing the org admin AS IF they were the
+      recipient. A store director who had chosen not to be listed could be
+      neither seen nor picked by the office, and the card named someone else as
+      the person the survey went to.
+
+      Administrators always see everyone (isVisibleTo in
+      lib/contacts/visibility.ts). A regional rep is another store's director,
+      so the person's choice still stands for them.
+    */
+    includeHidden: admin,
   });
 
   const contactsByOrg = new Map<string, typeof contacts>();
