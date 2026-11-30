@@ -2394,7 +2394,16 @@ export async function requestConferenceRefund(
     auth.ctx.activeOrgIds.includes(order.organization_id);
   if (!canManage) return { success: false, error: "Not authorized" };
 
+  // A refund is a staff decision. The buyer's own people could once send
+  // half an order back to the card from the order page with nobody asked.
   const isAdmin = isGlobalAdmin(auth.ctx.globalRole);
+  if (!isAdmin && !options?.allowManagedOverride) {
+    return {
+      success: false,
+      error: "Refunds are made by Campus Stores Canada staff. Contact the office to ask for one.",
+      code: "REFUND_NOT_ELIGIBLE",
+    };
+  }
   const alreadyRefunded = order.refund_amount_cents ?? 0;
   const remainingRefundable = Math.max(0, order.total_cents - alreadyRefunded);
   if (remainingRefundable <= 0) {

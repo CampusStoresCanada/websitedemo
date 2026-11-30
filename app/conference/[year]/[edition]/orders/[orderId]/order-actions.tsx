@@ -113,22 +113,26 @@ export default function OrderActions({
         >
           View Receipt
         </button>
-        <button
-          type="button"
-          onClick={handleRefundQuote}
-          disabled={isPending || !canRefund}
-          className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-gray-400 disabled:opacity-50"
-        >
-          Calculate Refund
-        </button>
-        <button
-          type="button"
-          onClick={handleRefund}
-          disabled={isPending || !canRefund}
-          className="rounded-md bg-[#EE2A2E] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#b50001] disabled:opacity-50"
-        >
-          Request Refund
-        </button>
+        {canOverrideRefund ? (
+          <>
+            <button
+              type="button"
+              onClick={handleRefundQuote}
+              disabled={isPending || !canRefund}
+              className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-gray-400 disabled:opacity-50"
+            >
+              Calculate Refund
+            </button>
+            <button
+              type="button"
+              onClick={handleRefund}
+              disabled={isPending || !canRefund}
+              className="rounded-md bg-[#EE2A2E] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#b50001] disabled:opacity-50"
+            >
+              Request Refund
+            </button>
+          </>
+        ) : null}
       </div>
     </div>
   );
