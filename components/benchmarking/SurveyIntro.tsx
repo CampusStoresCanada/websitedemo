@@ -96,9 +96,22 @@ export default function SurveyIntro({
           transcription once you have those in front of you — the work is gathering, not
           answering.
         </p>
+        {/*
+          ⛔ Names the last day instead of saying "before" it.
+
+          closesOn is formatDeadline(closes_at), which already steps back from
+          the exclusive boundary to the last day a store CAN file. Saying
+          "any time before" that day then takes the day away again: on the
+          final day, the one day the sentence matters most, it told a member
+          they had already missed it.
+
+          The date itself was never wrong, so this is a preposition fix, not a
+          deadline fix. Do not "correct" it by reaching for the raw boundary.
+        */}
         <p className="mt-2 text-sm text-gray-700">
           You do not have to finish in one sitting. Answers save as you type, and you can
-          leave and come back{closesOn ? ` any time before ${closesOn}` : ""}.
+          leave and come back as often as you like.
+          {closesOn ? ` The last day to file is ${closesOn}.` : ""}
         </p>
         <h3 className="mt-5 text-xs font-medium uppercase tracking-wide text-gray-500">
           What each section covers
