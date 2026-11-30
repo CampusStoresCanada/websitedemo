@@ -512,6 +512,23 @@ export default async function BenchmarkingSurveyPage({
       .maybeSingle();
 
     return (
+      /*
+        ⛔ data-org-id is how a flag learns which store it is about.
+
+        Toolkit.tsx walks up from the flagged element to the nearest
+        [data-org-id] and sends it as the flag's organization_id; the member
+        and partner profile pages have carried it from the start. Benchmarking
+        never did, so every one of the 24 flags raised on this survey was
+        written with a NULL store and the committee could not tell whose
+        question it was. Karin Stonehouse's "what dates are we using here?"
+        and Jackie Nguyen's "I don't have access to a report in Bookware" are
+        both in that pile.
+
+        On BOTH returns, because the title page is flaggable too and a store
+        that flags the consent copy is as much a store as one that flags a
+        figure.
+      */
+      <div data-org-id={organization.id}>
       <SurveyIntro
         fiscalYear={activeSurvey.fiscal_year}
         organizationName={organization.name}
@@ -545,11 +562,13 @@ export default async function BenchmarkingSurveyPage({
               : "/benchmarking/worksheet"
         }
       />
+      </div>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8">
+    // Same reason as the title page above: the flag has to know the store.
+    <div className="max-w-5xl mx-auto px-4 py-8" data-org-id={organization.id}>
       {/*
         Whose figures am I looking at? An admin editing a live submission on a
         page that looks identical to their own is how you type into the wrong
