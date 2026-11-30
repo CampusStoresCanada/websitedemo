@@ -14,11 +14,16 @@
  * Secrets required (Supabase dashboard → Edge Functions → Secrets):
  *   ANTHROPIC_API_KEY
  *   VOYAGE_API_KEY
+ *   EMBED_PARTNER_SECRET      (same value as the app; callers are refused without it)
  *   SUPABASE_URL              (auto-injected)
- *   SUPABASE_SERVICE_ROLE_KEY (auto-injected)
+ *   SUPABASE_SECRET_KEYS      (auto-injected; preferred)
+ *   SUPABASE_SERVICE_ROLE_KEY (auto-injected; legacy fallback)
+ *
+ * Deploy with verify_jwt OFF: the caller check is in access.ts.
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { CALLER_SECRET_HEADER, callerIsAllowed, databaseKey } from "./access.ts";
 
 // ---------------------------------------------------------------------------
 // API endpoints
@@ -60,7 +65,7 @@ const TAXONOMY_TEXT = Object.entries(NACS_TAXONOMY)
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+  databaseKey(Deno.env.get("SUPABASE_SECRET_KEYS"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"))
 );
 
 // ---------------------------------------------------------------------------
@@ -283,6 +288,13 @@ async function processOrg(
 // ---------------------------------------------------------------------------
 
 Deno.serve(async (req) => {
+  // Before anything else: no key lookups, no body parsing, no work.
+  const allowed = await callerIsAllowed(
+    req.headers.get(CALLER_SECRET_HEADER),
+    Deno.env.get("EMBED_PARTNER_SECRET")
+  );
+  if (!allowed) return new Response("Unauthorized", { status: 401 });
+
   try {
     const voyageKey    = Deno.env.get("VOYAGE_API_KEY");
     const anthropicKey = Deno.env.get("ANTHROPIC_API_KEY");

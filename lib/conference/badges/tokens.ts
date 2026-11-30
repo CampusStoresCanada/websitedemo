@@ -11,11 +11,12 @@
  *   - the database never holds the plaintext, only its hash,
  *   - revoking is `revoked_at` plus a fresh row, which yields a new code.
  *
- * The secret is `SUPABASE_SERVICE_ROLE_KEY`, matching lib/email/eventActionTokens.ts,
- * so this needs no new environment variable in any deployment.
+ * The secret is `APP_TOKEN_SECRET`, shared with lib/email/eventActionTokens.ts. It
+ * is deliberately not the Supabase service key: see lib/auth/app-token-secret.ts.
  */
 
 import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { appTokenSecret } from "@/lib/auth/app-token-secret";
 
 /** Marks rows whose token is derived this way; older rows are `person_uuid`. */
 export const BADGE_TOKEN_FORMAT = "hmac_v1";
@@ -29,15 +30,9 @@ export const BADGE_SCAN_PATH = "/scan";
  */
 const TOKEN_LENGTH = 16;
 
-function secret(): string {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY is not set");
-  return key;
-}
-
 /** The plaintext token for a badge-token row. Deterministic, never stored. */
 export function deriveBadgeToken(conferenceId: string, tokenRowId: string): string {
-  return createHmac("sha256", secret())
+  return createHmac("sha256", appTokenSecret())
     .update(`badge:${conferenceId}:${tokenRowId}`)
     .digest("base64url")
     .slice(0, TOKEN_LENGTH);

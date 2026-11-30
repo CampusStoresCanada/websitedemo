@@ -5,6 +5,7 @@
 // ─────────────────────────────────────────────────────────────────
 
 import { createHmac } from "crypto";
+import { appTokenSecret } from "@/lib/auth/app-token-secret";
 
 export type EventActionType = "approve" | "changes";
 
@@ -15,12 +16,6 @@ interface TokenPayload {
 }
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-function getSecret(): string {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY is not set");
-  return key;
-}
 
 function b64url(buf: Buffer | string): string {
   const b = typeof buf === "string" ? Buffer.from(buf) : buf;
@@ -41,7 +36,7 @@ export function generateEventActionToken(
   const payload = b64url(
     JSON.stringify({ eventId, action, exp: Date.now() + TOKEN_TTL_MS } satisfies TokenPayload)
   );
-  const sig = sign(payload, getSecret());
+  const sig = sign(payload, appTokenSecret());
   return `${payload}.${sig}`;
 }
 
@@ -59,7 +54,7 @@ export function verifyEventActionToken(
     const sig = token.slice(dot + 1);
 
     // Constant-time comparison to prevent timing attacks
-    const expected = sign(payload, getSecret());
+    const expected = sign(payload, appTokenSecret());
     if (sig.length !== expected.length) return null;
     let diff = 0;
     for (let i = 0; i < sig.length; i++) diff |= sig.charCodeAt(i) ^ expected.charCodeAt(i);

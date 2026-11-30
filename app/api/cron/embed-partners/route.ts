@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { CALLER_SECRET_HEADER } from "@/supabase/functions/embed-partner/access";
 
 export const dynamic = "force-dynamic";
 
@@ -54,9 +55,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, processed: 0, message: "All embeddings up to date" });
   }
 
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!serviceRoleKey) {
-    return NextResponse.json({ error: "SUPABASE_SERVICE_ROLE_KEY not set" }, { status: 500 });
+  const embedSecret = process.env.EMBED_PARTNER_SECRET?.trim();
+  if (!embedSecret) {
+    return NextResponse.json({ error: "EMBED_PARTNER_SECRET not set" }, { status: 500 });
   }
 
   const results = { processed: 0, errors: [] as string[] };
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${serviceRoleKey}`,
+          [CALLER_SECRET_HEADER]: embedSecret,
         },
         body: JSON.stringify({ org_id: org.id, force_rescrape: forceRescrape }),
       });
