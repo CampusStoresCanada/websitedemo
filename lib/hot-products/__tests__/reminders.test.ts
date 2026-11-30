@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dueMail, mailSchedule, type MailKind } from "../reminders";
 import { buildShowcaseIcs } from "../ics";
 
-const SHOW = { startsAt: "2027-01-20T17:00:00Z", slotsCloseAt: "2027-01-16T08:00:00Z" };
+const SHOW = { startsAt: "2027-01-20T17:00:00Z", slotsCloseAt: "2027-01-16T07:00:00Z" };
 const due = (now: string, sent: Partial<Record<MailKind, string>> = {}, schoolHasFinished = false) =>
   dueMail({
     now: new Date(now),

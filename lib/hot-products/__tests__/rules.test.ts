@@ -12,7 +12,7 @@ import {
   type Orderable,
 } from "../rules";
 
-const CLOSE = "2027-01-16T08:00:00Z";
+const CLOSE = "2027-01-16T07:00:00Z";
 const entry = (id: string, over: Partial<Orderable> = {}): Orderable => ({
   id,
   organizationId: `org-${id}`,
@@ -56,7 +56,7 @@ describe("running order", () => {
 
   it("treats the last minute of the last day as on time and the boundary as late", () => {
     const order = runningOrder(
-      [entry("edge", { completedAt: CLOSE }), entry("just", { completedAt: "2027-01-16T07:59:59Z" })],
+      [entry("edge", { completedAt: CLOSE }), entry("just", { completedAt: "2027-01-16T06:59:59Z" })],
       CLOSE
     );
     expect(order.map((s) => [s.entry.id, s.reason])).toEqual([
