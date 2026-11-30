@@ -14,13 +14,25 @@ interface Submission {
   verifiedBy: string | null;
   verifiedAt: string | null;
   flagCount: number;
+  /** The reasonableness review: who is reading it, and what they said. */
+  reviewerId: string | null;
+  reviewerName: string | null;
+  reviewOutcome: "approved" | "second_look" | null;
 }
 
-type Filter = "all" | "draft" | "submitted" | "verified";
+/*
+  ⛔ "mine" is a filter, not a separate page. A reviewer's queue is this list
+  with one box ticked; a page of its own would be a second place the same rows
+  live, and the two would start disagreeing about status the first time one of
+  them was changed.
+*/
+type Filter = "all" | "draft" | "submitted" | "verified" | "mine" | "unreviewed";
 
 interface SubmissionsTableProps {
   submissions: Submission[];
   fiscalYear: number;
+  /** Who is looking, so "Assigned to me" can mean anything. */
+  viewerId: string | null;
 }
 
 const STATUS_BADGE: Record<string, { label: string; color: string }> = {
@@ -28,13 +40,20 @@ const STATUS_BADGE: Record<string, { label: string; color: string }> = {
   submitted: { label: "Submitted", color: "bg-green-100 text-green-700" },
 };
 
-export default function SubmissionsTable({ submissions, fiscalYear }: SubmissionsTableProps) {
+export default function SubmissionsTable({
+  submissions,
+  fiscalYear,
+  viewerId,
+}: SubmissionsTableProps) {
   const [filter, setFilter] = useState<Filter>("all");
-  const [sortBy, setSortBy] = useState<"name" | "status" | "date" | "flags">("name");
+  const [sortBy, setSortBy] = useState<"name" | "status" | "date" | "flags" | "reviewer">("name");
 
   const filtered = submissions.filter((s) => {
     if (filter === "all") return true;
     if (filter === "verified") return s.verifiedBy !== null;
+    if (filter === "mine") return viewerId !== null && s.reviewerId === viewerId;
+    // Submitted and nobody has said whether it reads as reasonable yet.
+    if (filter === "unreviewed") return s.status === "submitted" && s.reviewOutcome === null;
     return s.status === filter;
   });
 
@@ -48,6 +67,9 @@ export default function SubmissionsTable({ submissions, fiscalYear }: Submission
         return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
       case "flags":
         return b.flagCount - a.flagCount;
+      // Unassigned last, so the column sorts into "who still needs handing out".
+      case "reviewer":
+        return (a.reviewerName ?? "\uffff").localeCompare(b.reviewerName ?? "\uffff");
       default:
         return 0;
     }
@@ -58,13 +80,19 @@ export default function SubmissionsTable({ submissions, fiscalYear }: Submission
     draft: submissions.filter((s) => s.status === "draft").length,
     submitted: submissions.filter((s) => s.status === "submitted").length,
     verified: submissions.filter((s) => s.verifiedBy !== null).length,
+    mine: viewerId
+      ? submissions.filter((s) => s.reviewerId === viewerId).length
+      : 0,
+    unreviewed: submissions.filter(
+      (s) => s.status === "submitted" && s.reviewOutcome === null,
+    ).length,
   };
 
   return (
     <div>
       {/* Filter tabs */}
       <div className="flex gap-1 mb-4 bg-gray-100 p-1 rounded-lg w-fit">
-        {(["all", "draft", "submitted", "verified"] as Filter[]).map((f) => (
+        {(["all", "mine", "unreviewed", "draft", "submitted", "verified"] as Filter[]).map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
@@ -74,7 +102,17 @@ export default function SubmissionsTable({ submissions, fiscalYear }: Submission
                 : "text-gray-600 hover:text-gray-900"
             }`}
           >
-            {f === "all" ? "All" : f === "draft" ? "Drafts" : f === "submitted" ? "Submitted" : "Verified"}
+            {f === "all"
+              ? "All"
+              : f === "mine"
+                ? "Assigned to me"
+                : f === "unreviewed"
+                  ? "Awaiting review"
+                  : f === "draft"
+                    ? "Drafts"
+                    : f === "submitted"
+                      ? "Submitted"
+                      : "Verified"}
             <span className="ml-1.5 text-gray-400">{counts[f]}</span>
           </button>
         ))}
@@ -90,6 +128,7 @@ export default function SubmissionsTable({ submissions, fiscalYear }: Submission
                 { key: "status", label: "Status" },
                 { key: "date", label: "Last Updated" },
                 { key: "flags", label: "Flags" },
+                { key: "reviewer", label: "Reviewer" },
               ].map((col) => (
                 <th
                   key={col.key}
@@ -108,7 +147,7 @@ export default function SubmissionsTable({ submissions, fiscalYear }: Submission
           <tbody className="divide-y divide-gray-50">
             {sorted.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-sm text-gray-500">
+                <td colSpan={6} className="px-4 py-8 text-center text-sm text-gray-500">
                   No submissions found.
                 </td>
               </tr>
@@ -151,8 +190,27 @@ export default function SubmissionsTable({ submissions, fiscalYear }: Submission
                           {s.flagCount}
                         </span>
                       ) : (
-                        <span className="text-xs text-gray-400">—</span>
+                        <span className="text-xs text-gray-400">&mdash;</span>
                       )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-xs text-gray-700">
+                          {s.reviewerName ?? (
+                            <span className="text-gray-400">Unassigned</span>
+                          )}
+                        </span>
+                        {s.reviewOutcome === "approved" && (
+                          <span className="text-[10px] font-medium text-green-700">
+                            Reads as reasonable
+                          </span>
+                        )}
+                        {s.reviewOutcome === "second_look" && (
+                          <span className="text-[10px] font-medium text-amber-700">
+                            Needs another look
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Link

@@ -71,7 +71,48 @@ export default async function SubmissionDetailPage({ params }: Props) {
   const { loadLocations } = await import("@/lib/actions/benchmarking-locations");
   const { loadKeyDates } = await import("@/lib/actions/benchmarking-profile");
 
+  /*
+    Everything the store told us ABOUT its answers, in one place.
+
+    Three sources, because a member's "flag" is three different records today:
+    delta_flags (the magnitude check and the store's explanation),
+    benchmarking_notes (a note against one field) and flags (the toolkit button
+    on the question). A reviewer reading one store was only ever shown the
+    first, and the other two live on their own cross-store queues.
+
+    ⛔ The toolkit's own organization_id is NULL on every benchmarking flag, so
+    the store is resolved from who raised it. That is a read-time inference and
+    it is labelled as one on screen. The fix is for the toolkit to record the
+    store at write time; deriving it here is not that fix.
+  */
+  const { loadSubmissionReview, loadReviewers } = await import(
+    "@/lib/actions/benchmarking-submission-review"
+  );
+
+  const { data: fieldNotes } = await supabase
+    .from("benchmarking_notes")
+    .select("id, field_name, note, stated_value, computed_value, status, created_at")
+    .eq("organization_id", org.id)
+    .order("created_at", { ascending: false });
+
+  const { data: orgPeople } = await supabase
+    .from("user_organizations")
+    .select("user_id")
+    .eq("organization_id", org.id);
+  const peopleIds = (orgPeople ?? []).map((r) => r.user_id as string).filter(Boolean);
+
+  const { data: toolkitFlags } = peopleIds.length
+    ? await supabase
+        .from("flags")
+        .select("id, flagger_name, note, element_content, status, created_at")
+        .ilike("page_url", "%benchmarking%")
+        .in("flagger_id", peopleIds.slice(0, 150))
+        .order("created_at", { ascending: false })
+    : { data: [] };
+
   const [
+    review,
+    reviewers,
     gmCategories,
     cmCategories,
     otherIncome,
@@ -81,6 +122,8 @@ export default async function SubmissionDetailPage({ params }: Props) {
     locations,
     keyDates,
   ] = await Promise.all([
+    loadSubmissionReview(id),
+    loadReviewers(),
     loadCategories(id, "general_merchandise"),
     loadCategories(id, "course_materials"),
     loadOtherIncome(id),
@@ -97,6 +140,12 @@ export default async function SubmissionDetailPage({ params }: Props) {
         submission={submission}
         organizationName={org.name}
         deltaFlags={deltaFlags ?? []}
+        review={review}
+        reviewers={reviewers}
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        fieldNotes={(fieldNotes ?? []) as any[]}
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        toolkitFlags={(toolkitFlags ?? []) as any[]}
         // No survey row for that year leaves getFieldConfig on its default,
         // which is the structure the form falls back to as well.
         config={getFieldConfig(survey ?? {})}

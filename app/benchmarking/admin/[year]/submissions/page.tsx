@@ -17,7 +17,7 @@ export default async function SubmissionsPage({
   // lists named member stores.
   const auth = await requireAuthenticated();
   if (!auth.ok) redirect(loginWithNext(`/benchmarking/admin/${year}/submissions`));
-  const { globalRole, capabilities } = auth.ctx;
+  const { userId, globalRole, capabilities } = auth.ctx;
   if (!isGlobalAdmin(globalRole) && !opensBenchmarkingAdmin(capabilities)) {
     redirect("/benchmarking");
   }
@@ -79,8 +79,22 @@ export default async function SubmissionsPage({
     }
   }
 
+  /*
+    Who has each store, and what they made of it.
+
+    ⛔ Separate from verified_by in the same row on purpose: a reviewer saying
+    the figures read as reasonable and the committee signing the year off are
+    two different acts by two different people, and a list that showed one
+    under the other's heading would let the first be mistaken for the second.
+  */
+  const { loadReviewsForYear } = await import(
+    "@/lib/actions/benchmarking-submission-review"
+  );
+  const reviews = new Map(await loadReviewsForYear(latestSurvey.fiscal_year));
+
   const tableData = (submissions ?? []).map((s) => {
     const org = s.organization as unknown as { id: string; name: string; slug: string } | null;
+    const review = reviews.get(s.id as string) ?? null;
     return {
       id: s.id,
       organizationName: org?.name ?? "Unknown",
@@ -91,6 +105,9 @@ export default async function SubmissionsPage({
       verifiedBy: s.verified_by,
       verifiedAt: s.verified_at,
       flagCount: flagCounts[s.id] ?? 0,
+      reviewerId: review?.assignedTo ?? null,
+      reviewerName: review?.assignedToName ?? null,
+      reviewOutcome: review?.outcome ?? null,
     };
   });
 
@@ -100,7 +117,11 @@ export default async function SubmissionsPage({
       <p className="text-sm text-gray-500 mb-6">
         FY{latestSurvey.fiscal_year} &mdash; {latestSurvey.title}
       </p>
-      <SubmissionsTable submissions={tableData} fiscalYear={latestSurvey.fiscal_year} />
+      <SubmissionsTable
+        submissions={tableData}
+        fiscalYear={latestSurvey.fiscal_year}
+        viewerId={userId}
+      />
     </div>
   );
 }
