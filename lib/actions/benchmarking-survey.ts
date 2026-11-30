@@ -14,9 +14,13 @@ import {
 // Types
 // ─────────────────────────────────────────────────────────────────
 
+type RetryReason = "signed_out" | "try_again";
+
 interface SaveFieldResult {
   success: boolean;
   error?: string;
+  /** Not saved, but the answer itself is fine: send it again. */
+  retry?: RetryReason;
   /** When a value was auto-corrected (e.g. rounded to cents, or a comma-separated
    *  string split into an array), return the canonical value */
   correctedValue?: string | number | boolean | string[] | null;
@@ -348,6 +352,7 @@ interface AuthCheck {
   authorized: boolean;
   userId?: string;
   error?: string;
+  retry?: RetryReason;
 }
 
 async function verifyBenchmarkingAccess(
@@ -362,14 +367,19 @@ async function verifyBenchmarkingAccess(
 }> {
   const auth = await requireAuthenticated();
   if (!auth.ok) {
-    return { authorized: false, error: auth.error };
+    return { authorized: false, error: auth.error, retry: "signed_out" };
   }
   const { userId } = auth.ctx;
 
   // 2. Rate limit check
   maybeCleanupBuckets();
   if (!checkRateLimit(userId)) {
-    return { authorized: false, userId, error: "Too many requests. Please slow down." };
+    return {
+      authorized: false,
+      userId,
+      error: "Too many requests. Please slow down.",
+      retry: "try_again",
+    };
   }
 
   // 3. Fetch the benchmarking row.
@@ -384,7 +394,12 @@ async function verifyBenchmarkingAccess(
     .maybeSingle();
 
   if (fetchError || !row) {
-    return { authorized: false, userId, error: "Benchmarking record not found" };
+    return {
+      authorized: false,
+      userId,
+      error: "Benchmarking record not found",
+      ...(fetchError ? { retry: "try_again" as const } : {}),
+    };
   }
 
   // 4. Draft-status check
@@ -458,7 +473,7 @@ export async function saveBenchmarkingField(
     // 3. Auth + permissions + rate limiting
     const auth = await verifyBenchmarkingAccess(benchmarkingId, true);
     if (!auth.authorized) {
-      return { success: false, error: auth.error };
+      return { success: false, error: auth.error, retry: auth.retry };
     }
 
     // 4. Write the validated, clean value.
@@ -478,7 +493,15 @@ export async function saveBenchmarkingField(
 
     if (updateError) {
       console.error(`Error saving benchmarking field ${field}:`, updateError);
-      return { success: false, error: "Failed to save field" };
+      return {
+        success: false,
+        error: "Failed to save field",
+        // A connection, conflict, capacity or restart error clears on its own.
+        // Anything else is about the value, and would fail the same way forever.
+        ...(!updateError.code || /^(08|40|53|57)/.test(updateError.code)
+          ? { retry: "try_again" as const }
+          : {}),
+      };
     }
 
     // Return correctedValue if the server cleaned up the input
@@ -489,7 +512,7 @@ export async function saveBenchmarkingField(
     };
   } catch (err) {
     console.error("Error saving benchmarking field:", err);
-    return { success: false, error: "An unexpected error occurred" };
+    return { success: false, error: "An unexpected error occurred", retry: "try_again" };
   }
 }
 

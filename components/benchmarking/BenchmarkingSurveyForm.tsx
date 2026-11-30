@@ -11,6 +11,10 @@ import {
 } from "@/lib/actions/benchmarking-survey";
 import type { SurveyFieldConfig } from "@/lib/benchmarking/default-field-config";
 import { DEFAULT_FIELD_CONFIG } from "@/lib/benchmarking/default-field-config";
+import { useAuth } from "@/components/providers/AuthProvider";
+import UnsavedChangesGuard from "@/components/comms/UnsavedChangesGuard";
+import { usePendingWrites, type SendResult } from "@/hooks/usePendingWrites";
+import { loginWithNext } from "@/lib/auth/login-redirect";
 import DynamicSurveySection from "./DynamicSurveySection";
 import RespondentPicker from "./RespondentPicker";
 import LocationsEditor from "./LocationsEditor";
@@ -51,6 +55,8 @@ import { keyDateYear, type ServiceStatus } from "@/lib/benchmarking/key-dates";
 import type { SurveyLocation } from "@/lib/actions/benchmarking-locations";
 import type { StoreContact } from "@/lib/actions/benchmarking-respondent";
 import { parseUTC } from "@/lib/utils";
+
+type AnswerValue = string | number | boolean | string[] | null;
 
 interface BenchmarkingSurveyFormProps {
   benchmarkingId: string;
@@ -214,7 +220,7 @@ export default function BenchmarkingSurveyForm({
   );
   const [deltaFlags, setDeltaFlags] = useState<DeltaFlag[]>(initialDeltaFlags);
 
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [justSaved, setJustSaved] = useState(false);
   const [lastSaved, setLastSaved] = useState<Date | null>(
     currentData.updated_at ? new Date(currentData.updated_at) : null
   );
@@ -234,6 +240,74 @@ export default function BenchmarkingSurveyForm({
     cancel another.
   */
   const saveTimersRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
+
+  const isSubmitted = formData.status === "submitted";
+  const isReadOnly = isSubmitted;
+
+  /*
+    An answer is kept until the server has it.
+
+    ⛔ It used to be sent once. When that failed the indicator said it would
+    retry, nothing did, and the only copy was on screen. A store signed out
+    part-way through lost everything typed after it (2026-11-30).
+
+    Kept per person, so someone else signing in on this computer never files
+    them, and in sessionStorage, so they outlive a reload or a sign-in in this
+    tab and go when the tab does.
+  */
+  const { user } = useAuth();
+  const [ownerId] = useState(user?.id ?? null);
+  const isOwner = ownerId !== null && user?.id === ownerId;
+  const [refusedAsSignedOut, setRefusedAsSignedOut] = useState(false);
+  /** Remounts the open section: its boxes read their value once, on mount. */
+  const [restored, setRestored] = useState(0);
+
+  const sendAnswer = async (field: string, value: AnswerValue): Promise<SendResult> => {
+    const result = await saveBenchmarkingField(benchmarkingId, field, value);
+    if (result.success) {
+      setRefusedAsSignedOut(false);
+      setJustSaved(true);
+      setLastSaved(new Date());
+      // If server returned a corrected value, update local state
+      if (result.correctedValue !== undefined) {
+        setFormData((prev) => ({ ...prev, [field]: result.correctedValue }));
+      }
+      return "saved";
+    }
+    console.error("Save failed:", result.error);
+    if (result.retry) {
+      if (result.retry === "signed_out") setRefusedAsSignedOut(true);
+      return "retry";
+    }
+    setSaveError(result.error || "Save failed");
+    // Auto-clear error after 8 seconds
+    setTimeout(() => setSaveError(null), 8000);
+    return "refused";
+  };
+
+  const { waiting, queue } = usePendingWrites<AnswerValue>({
+    key: `csc:survey-unsaved:${benchmarkingId}:${ownerId ?? "unknown"}`,
+    storage: "session",
+    send: sendAnswer,
+    onRestore: (answers) => {
+      if (isReadOnly) {
+        queue.clear();
+        return;
+      }
+      setFormData((prev) => ({
+        ...prev,
+        ...Object.fromEntries(answers.map((a) => [a.id, a.value])),
+      }));
+      setRestored((n) => n + 1);
+    },
+    paused: !isOwner,
+  });
+
+  useEffect(() => {
+    if (!justSaved) return;
+    const t = setTimeout(() => setJustSaved(false), 3000);
+    return () => clearTimeout(t);
+  }, [justSaved, lastSaved]);
 
   /*
     Moving between sections puts you at the TOP of the next one.
@@ -282,9 +356,6 @@ export default function BenchmarkingSurveyForm({
       formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
     );
   }, []);
-
-  const isSubmitted = formData.status === "submitted";
-  const isReadOnly = isSubmitted;
 
   /*
     Two lists start from what we already hold, rather than from nothing.
@@ -354,42 +425,24 @@ export default function BenchmarkingSurveyForm({
 
   // Auto-save a single field with debounce
   const handleFieldChange = useCallback(
-    (field: string, value: string | number | boolean | string[] | null) => {
+    (field: string, value: AnswerValue) => {
       setFormData((prev) => ({ ...prev, [field]: value }));
       setSaveError(null);
 
       if (isReadOnly) return;
 
+      queue.put(field, value);
+
       // Debounce this field against itself.
       const pending = saveTimersRef.current.get(field);
       if (pending) clearTimeout(pending);
-
-      setSaveStatus("saving");
-      const timer = setTimeout(async () => {
+      const timer = setTimeout(() => {
         saveTimersRef.current.delete(field);
-        const result = await saveBenchmarkingField(benchmarkingId, field, value);
-        if (result.success) {
-          setSaveStatus("saved");
-          setLastSaved(new Date());
-
-          // If server returned a corrected value, update local state
-          if (result.correctedValue !== undefined) {
-            setFormData((prev) => ({ ...prev, [field]: result.correctedValue }));
-          }
-
-          // Reset to idle after 3 seconds
-          setTimeout(() => setSaveStatus("idle"), 3000);
-        } else {
-          setSaveStatus("error");
-          setSaveError(result.error || "Save failed");
-          console.error("Save failed:", result.error);
-          // Auto-clear error after 8 seconds
-          setTimeout(() => setSaveError(null), 8000);
-        }
+        void queue.send(field);
       }, 800);
       saveTimersRef.current.set(field, timer);
     },
-    [benchmarkingId, isReadOnly]
+    [queue, isReadOnly]
   );
 
   // Handle delta flag
@@ -555,6 +608,20 @@ export default function BenchmarkingSurveyForm({
     setIsSubmitting(true);
     setSubmitError(null);
 
+    // ⛔ Nothing unsaved may be filed over: submitting fills every empty figure
+    // from last year, so a figure still waiting here would be filed as theirs.
+    await queue.flush();
+    const unsaved = queue.entries().length;
+    if (unsaved > 0) {
+      setSubmitError(
+        unsaved === 1
+          ? "One answer has not saved yet, so the survey was not submitted."
+          : `${unsaved} answers have not saved yet, so the survey was not submitted.`,
+      );
+      setIsSubmitting(false);
+      return;
+    }
+
     const result = await submitBenchmarkingSurvey(benchmarkingId);
     if (result.success) {
       // Figures the store left as last year's. Named rather than applied
@@ -583,14 +650,20 @@ export default function BenchmarkingSurveyForm({
     setIsSubmitting(false);
   };
 
-  // Cleanup every pending save on unmount.
+  // Leaving the page sends what is still inside its 800ms, rather than dropping it.
   useEffect(() => {
     const timers = saveTimersRef.current;
     return () => {
-      for (const t of timers.values()) clearTimeout(t);
+      for (const [field, t] of timers) {
+        clearTimeout(t);
+        void queue.send(field);
+      }
       timers.clear();
     };
-  }, []);
+  }, [queue]);
+
+  const unsavedCount = waiting.filter((w) => w.failed).length;
+  const signedOut = !isReadOnly && ownerId !== null && (refusedAsSignedOut || user === null);
 
   const priorData = priorYearData as unknown as Record<string, unknown> | null;
 
@@ -623,7 +696,10 @@ export default function BenchmarkingSurveyForm({
     : "the Benchmarking section of the CSC website";
 
   return (
-    <>
+    <UnsavedChangesGuard
+      unsaved={waiting.length > 0}
+      message="Some of your answers have not saved yet. Leave anyway?"
+    >
       {/*
         Paper, when somebody printed this page from the browser's own File menu.
 
@@ -659,7 +735,17 @@ export default function BenchmarkingSurveyForm({
             <p className="text-gray-600 mt-1">{organizationName}</p>
           </div>
           <SaveIndicator
-            status={saveStatus}
+            status={
+              unsavedCount > 0
+                ? "error"
+                : waiting.length > 0
+                  ? "saving"
+                  : justSaved
+                    ? "saved"
+                    : "idle"
+            }
+            unsavedCount={unsavedCount}
+            signedOut={signedOut}
             lastSaved={lastSaved}
             isSubmitted={isSubmitted}
           />
@@ -815,6 +901,29 @@ export default function BenchmarkingSurveyForm({
         </div>
       )}
 
+      {/* Stays in view: it has to be seen from whichever question they are on. */}
+      {signedOut && (
+        <div
+          role="alert"
+          className="sticky top-16 z-40 mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          You are signed out, so your answers are not saving.{" "}
+          <a
+            href={loginWithNext("/benchmarking")}
+            target="_blank"
+            rel="noopener"
+            className="font-semibold underline underline-offset-4"
+          >
+            Sign in in a new tab
+          </a>
+          , then come back here.
+          {waiting.length > 0 &&
+            ` ${
+              waiting.length === 1 ? "The answer" : `The ${waiting.length} answers`
+            } you entered will save on ${waiting.length === 1 ? "its" : "their"} own.`}
+        </div>
+      )}
+
       {/* Inline save validation error */}
       {saveError && (
         <div className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800 flex items-center gap-2">
@@ -869,6 +978,7 @@ export default function BenchmarkingSurveyForm({
             />
           )}
             <DynamicSurveySection
+              key={restored}
               sectionConfig={sections[activeSection]}
               {...sectionProps}
               /* §2 and §3 are category-driven: the store says what it carries
@@ -1141,17 +1251,21 @@ export default function BenchmarkingSurveyForm({
         </div>
       </div>
     </div>
-    </>
+    </UnsavedChangesGuard>
   );
 }
 
 // Save status indicator
 function SaveIndicator({
   status,
+  unsavedCount,
+  signedOut,
   lastSaved,
   isSubmitted,
 }: {
   status: "idle" | "saving" | "saved" | "error";
+  unsavedCount: number;
+  signedOut: boolean;
   lastSaved: Date | null;
   isSubmitted: boolean;
 }) {
@@ -1174,7 +1288,10 @@ function SaveIndicator({
         </span>
       )}
       {status === "error" && (
-        <span className="text-red-600">Save failed — will retry</span>
+        <span className="text-red-600">
+          {unsavedCount === 1 ? "1 answer" : `${unsavedCount} answers`} not saved yet
+          {signedOut ? "" : ", retrying"}
+        </span>
       )}
       {status === "idle" && lastSaved && (
         <span>

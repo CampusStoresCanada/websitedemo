@@ -14,6 +14,7 @@ import {
   type ReprintPreview,
 } from "@/lib/actions/conference-badges";
 import { updateField } from "@/lib/actions/update-field";
+import { usePendingWrites } from "@/hooks/usePendingWrites";
 import { cardChoices } from "@/lib/conference/badges/reprint-plan";
 import { ToolButton, ToolkitFabButton } from "@/components/ui/ToolkitFab";
 import DeskSellPanel, { type DeskSellContext } from "@/components/admin/conference/DeskSellPanel";
@@ -552,7 +553,6 @@ export default function CheckInDeskClient({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState("");
-  const [pendingScans, setPendingScans] = useState<PendingScan[]>([]);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -560,7 +560,6 @@ export default function CheckInDeskClient({
   const scannerReaderRef = useRef<{ reset?: () => void } | null>(null);
   const scannerControlsRef = useRef<{ stop: () => void } | null>(null);
   const lastDecodedRef = useRef<{ value: string; at: number } | null>(null);
-  const pendingScanStorageKey = `${PENDING_SCAN_STORAGE_PREFIX}:${conferenceId}`;
 
   const pushScanCard = useCallback(
     (
@@ -798,11 +797,12 @@ export default function CheckInDeskClient({
 
   const submitScan = useCallback(
     async (
-      scan: PendingScan,
-      allowQueue: boolean
+      scan: PendingScan
     ): Promise<{
       state: string;
       personId: string | null;
+      /** It did not get through, so it is worth sending again. */
+      retry?: boolean;
       owed?: OwedAgreement[];
       outcome?: SelfCheckInOutcome | null;
       note?: string | null;
@@ -827,7 +827,11 @@ export default function CheckInDeskClient({
           note?: string | null;
         };
         if (!response.ok) {
-          return { state: payload.error ?? "scan_failed", personId: null };
+          return {
+            state: payload.error ?? "scan_failed",
+            personId: null,
+            retry: [401, 429, 502, 503, 504].includes(response.status),
+          };
         }
         return {
           state: payload.state ?? "invalid_token",
@@ -837,11 +841,7 @@ export default function CheckInDeskClient({
           note: payload.note ?? null,
         };
       } catch {
-        if (allowQueue) {
-          setPendingScans((prev) => [...prev, scan]);
-          return { state: "queued_offline", personId: null };
-        }
-        return { state: "scan_failed", personId: null };
+        return { state: "queued_offline", personId: null, retry: true };
       }
     },
     // testMode is read in the body — it is a prop and constant for a given page
@@ -850,18 +850,33 @@ export default function CheckInDeskClient({
     [conferenceId, testMode, asOf]
   );
 
+  const { waiting: waitingScans, queue: pendingScans } = usePendingWrites<PendingScan>({
+    key: `${PENDING_SCAN_STORAGE_PREFIX}:${conferenceId}`,
+    storage: "local",
+    send: async (_id, scan) => {
+      const result = await submitScan(scan);
+      if (result.retry) return "retry";
+      pushScanCard(result.state, result.personId);
+      await loadRows();
+      return "saved";
+    },
+  });
+
   const submitToken = useCallback(
     async (token: string) => {
       if (kioskRef.current) setKioskBusy(true);
-      const result = await submitScan(
-        {
-          qr_token: token,
-          scan_timestamp: new Date().toISOString(),
-          device_id: selectedCameraId || undefined,
-          entity_id: doorEntityRef.current ?? undefined,
-        },
-        true
-      );
+      const scan: PendingScan = {
+        qr_token: token,
+        scan_timestamp: new Date().toISOString(),
+        device_id: selectedCameraId || undefined,
+        entity_id: doorEntityRef.current ?? undefined,
+      };
+      const result = await submitScan(scan);
+      // No connection: kept on this device and sent when there is one. Signed
+      // out is not this; the desk has to see that and sign in.
+      if (result.state === "queued_offline") {
+        pendingScans.put(`${scan.scan_timestamp}:${scan.qr_token}`, scan, true);
+      }
       if (kioskRef.current) setKioskBusy(false);
       if (result.state === "legal_not_accepted" && result.personId && result.owed?.length) {
         // Not checked in yet: show them what they owe, then scan again.
@@ -906,7 +921,7 @@ export default function CheckInDeskClient({
       pushScanCard(result.state, result.personId);
       await loadRows();
     },
-    [conferenceId, loadRows, pushScanCard, rows, selectedCameraId, submitScan]
+    [conferenceId, loadRows, pendingScans, pushScanCard, rows, selectedCameraId, submitScan]
   );
   // ⛔ The camera reads the LATEST submitToken through this ref. It used to be
   // a dependency of startCameraScanner, and submitToken changes whenever the
@@ -1662,39 +1677,6 @@ export default function CheckInDeskClient({
       stopCameraScanner();
     };
   }, [conferenceId, loadRows, refreshCameraDevices, stopCameraScanner]);
-
-  useEffect(() => {
-    const raw = window.localStorage.getItem(pendingScanStorageKey);
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw) as PendingScan[];
-      if (Array.isArray(parsed)) setPendingScans(parsed);
-    } catch {
-      setPendingScans([]);
-    }
-  }, [pendingScanStorageKey]);
-
-  useEffect(() => {
-    window.localStorage.setItem(pendingScanStorageKey, JSON.stringify(pendingScans));
-  }, [pendingScans, pendingScanStorageKey]);
-
-  useEffect(() => {
-    if (!navigator.onLine || pendingScans.length === 0) return;
-    const flush = async () => {
-      const remaining: PendingScan[] = [];
-      for (const scan of pendingScans) {
-        const result = await submitScan(scan, false);
-        if (result.state === "scan_failed") {
-          remaining.push(scan);
-        } else {
-          pushScanCard(result.state, result.personId);
-        }
-      }
-      setPendingScans(remaining);
-      await loadRows();
-    };
-    void flush();
-  }, [loadRows, pendingScans, pushScanCard, submitScan]);
 
   useEffect(() => {
     void startCameraScanner();
@@ -2502,13 +2484,11 @@ export default function CheckInDeskClient({
       ) : null}
 
       {/* What just happened, bottom left — the + menu owns bottom right. */}
-      {pendingScans.length > 0 ? (
+      {waitingScans.length > 0 ? (
         <div className="absolute bottom-6 left-6 flex flex-col gap-2">
-          {pendingScans.length > 0 ? (
-            <p className="rounded-full bg-purple-600 px-4 py-2 text-base font-semibold text-white">
-              {pendingScans.length} queued
-            </p>
-          ) : null}
+          <p className="rounded-full bg-purple-600 px-4 py-2 text-base font-semibold text-white">
+            {waitingScans.length} queued
+          </p>
         </div>
       ) : null}
 
