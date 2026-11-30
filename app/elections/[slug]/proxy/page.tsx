@@ -143,7 +143,7 @@ export default async function ProxyPage({
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Anyone who works at {organization.name}, or</li>
           <li>
-            the <strong>primary contact</strong> of another member store — not any employee
+            the <strong>primary contact</strong> of another member store. Not any employee
             of that store, only the person it has named as its primary contact.
           </li>
         </ul>
@@ -215,7 +215,7 @@ export default async function ProxyPage({
             </option>
             {candidates.map((c) => (
               <option key={c.contactId} value={c.contactId}>
-                {c.name ?? "Unnamed contact"} — {c.organizationName ?? "Unknown store"}
+                {c.name ?? "Unnamed contact"}, {c.organizationName ?? "Unknown store"}
                 {c.eligibility.route === "own_store" ? " (your store)" : ""}
               </option>
             ))}
@@ -223,7 +223,7 @@ export default async function ProxyPage({
           {candidates.length === 0 && (
             <p className="mt-2 text-sm text-gray-600">
               Nobody is currently eligible to hold your proxy. That usually means no other
-              member store has a primary contact on file — tell the CSC office and they can
+              member store has a primary contact on file. Tell the CSC office and they can
               sort it out.
             </p>
           )}

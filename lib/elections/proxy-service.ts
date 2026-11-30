@@ -111,12 +111,21 @@ export async function listProxyCandidates(
 
   // Scoped to member stores. Loading every contact would pull vendor partner
   // staff in only to refuse them one by one — ~950 rows to explain 70.
-  const { data: memberOrgs } = await db
+  // A fixture store is a member store on paper. It is offered to another
+  // fixture, so the path can be walked, and never to a real member.
+  const { data: grantorOrg } = await db
+    .from("organizations")
+    .select("is_test")
+    .eq("id", grantorOrganizationId)
+    .maybeSingle();
+  let memberOrgQuery = db
     .from("organizations")
     .select("id")
     .eq("type", "Member")
     .in("membership_status", ["active", "reactivated"])
     .is("archived_at", null);
+  if (!grantorOrg?.is_test) memberOrgQuery = memberOrgQuery.eq("is_test", false);
+  const { data: memberOrgs } = await memberOrgQuery;
 
   const scope = [
     ...new Set([grantorOrganizationId, ...(memberOrgs ?? []).map((o) => o.id as string)]),
@@ -131,11 +140,23 @@ export async function listProxyCandidates(
       "id, name, first_name, last_name, profile_id, organization_id, archived_at, organizations(name, type, membership_status)"
     )
     .is("archived_at", null)
-    .in("organization_id", scope);
+    .in("organization_id", scope)
+    .order("created_at", { ascending: true });
 
   if (error) return fail(`Could not load contacts: ${error.message}`);
 
-  const candidates: ProxyCandidate[] = (data ?? []).map((row) => {
+  // One login can sit on two contact rows at the same store. That is one
+  // person, and the member choosing should see them once: the earliest row.
+  const seenLogins = new Set<string>();
+  const rows = (data ?? []).filter((row) => {
+    if (!row.profile_id) return true;
+    const key = `${row.organization_id}:${row.profile_id}`;
+    if (seenLogins.has(key)) return false;
+    seenLogins.add(key);
+    return true;
+  });
+
+  const candidates: ProxyCandidate[] = rows.map((row) => {
     const org = embedded(row.organizations as never) as
       | { name: string | null; type: string | null; membership_status: string | null }
       | null;
