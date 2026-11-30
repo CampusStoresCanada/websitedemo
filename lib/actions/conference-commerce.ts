@@ -2291,6 +2291,71 @@ export async function calculateConferenceRefund(
   };
 }
 
+/**
+ * The card payment an order's refund goes back to.
+ *
+ * A card checkout records it on the order. An order paid on an invoice does
+ * not: Stripe no longer puts the payment on the invoice it sends us, so the
+ * order's own column stays empty and the payment is read from the invoice's
+ * payments instead. Money that came by cheque or EFT has no card to return to.
+ */
+async function findOrderPaymentIntent(
+  db: ReturnType<typeof createAdminClient>,
+  order: {
+    stripe_payment_intent_id: string | null;
+    stripe_checkout_session_id: string | null;
+    invoice_id: string | null;
+  }
+): Promise<{ paymentIntentId: string } | { error: string }> {
+  if (order.stripe_payment_intent_id) return { paymentIntentId: order.stripe_payment_intent_id };
+
+  // A booth entered by hand carries a label in the session column, and some
+  // carry the Stripe invoice they were paid on. Only a real id is looked up.
+  const session = order.stripe_checkout_session_id ?? "";
+  const stripeInvoiceIds: string[] = [];
+  if (order.invoice_id) {
+    const { data: invoice } = await db
+      .from("invoices")
+      .select("stripe_invoice_id")
+      .eq("id", order.invoice_id)
+      .maybeSingle();
+    if (invoice?.stripe_invoice_id) stripeInvoiceIds.push(invoice.stripe_invoice_id);
+  }
+  if (session.startsWith("in_") && !stripeInvoiceIds.includes(session)) stripeInvoiceIds.push(session);
+
+  try {
+    let paidOffCard = false;
+    for (const stripeInvoiceId of stripeInvoiceIds) {
+      const payments = await stripe.invoicePayments.list({ invoice: stripeInvoiceId });
+      const paid = payments.data.filter((p) => p.status === "paid");
+      const intent = paid.find((p) => p.payment?.type === "payment_intent")?.payment?.payment_intent;
+      if (intent) return { paymentIntentId: typeof intent === "string" ? intent : intent.id };
+      if (paid.length > 0) paidOffCard = true;
+    }
+    if (paidOffCard) {
+      return {
+        error:
+          "This order was paid by cheque or EFT, so there is no card to refund. Return the money the way it arrived.",
+      };
+    }
+
+    if (session.startsWith("cs_")) {
+      const checkout = await stripe.checkout.sessions.retrieve(session);
+      const intent = checkout.payment_intent;
+      if (intent) return { paymentIntentId: typeof intent === "string" ? intent : intent.id };
+    }
+  } catch (error) {
+    return {
+      error: `Could not look up this order's payment in Stripe: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  return {
+    error:
+      "No Stripe payment is recorded against this order, so it cannot be refunded from here. Refund the payment in Stripe.",
+  };
+}
+
 export async function requestConferenceRefund(
   orderId: string,
   overrideAmountCents?: number,
@@ -2313,7 +2378,9 @@ export async function requestConferenceRefund(
   const adminClient = createAdminClient();
   const { data: order, error: orderError } = await adminClient
     .from("conference_orders")
-    .select("id, organization_id, user_id, stripe_payment_intent_id, total_cents, refund_amount_cents")
+    .select(
+      "id, organization_id, user_id, stripe_payment_intent_id, stripe_checkout_session_id, invoice_id, total_cents, refund_amount_cents"
+    )
     .eq("id", orderId)
     .single();
 
@@ -2384,17 +2451,14 @@ export async function requestConferenceRefund(
     };
   }
 
-  if (!order.stripe_payment_intent_id) {
-    return {
-      success: false,
-      error: "Stripe payment intent is missing for this order.",
-      code: "STRIPE_REFERENCE_MISSING",
-    };
+  const payment = await findOrderPaymentIntent(adminClient, order);
+  if ("error" in payment) {
+    return { success: false, error: payment.error, code: "STRIPE_REFERENCE_MISSING" };
   }
 
   try {
     const stripeRefund = await stripe.refunds.create({
-      payment_intent: order.stripe_payment_intent_id,
+      payment_intent: payment.paymentIntentId,
       amount: requestedRefundAmount,
       reason: "requested_by_customer",
       metadata: {
