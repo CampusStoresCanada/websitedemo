@@ -5,9 +5,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { transitionMembershipState } from "@/lib/membership/state-machine";
 import { createProgramInvoice, finalizeAndSendInvoice, setInvoicePayer } from "@/lib/stripe/billing";
 import { stripe } from "@/lib/stripe/client";
-import { computeNewExpiresAt } from "@/lib/membership/renewal-activation";
-import { getActivePolicySet } from "@/lib/policy/engine";
+import { computeNewExpiresAt, isRenewalWindowOpen } from "@/lib/membership/renewal-activation";
+import { getActivePolicySet, getRenewalConfig } from "@/lib/policy/engine";
 import { sendTransactional } from "@/lib/comms/send";
+import { formatMemberFacingDate } from "@/lib/comms/format";
 import { resolveRenewalRecipients } from "@/lib/renewal/jobs";
 import { resolveOptOutScope } from "@/lib/renewal/opt-out-scope";
 import { logAuditEventSafe } from "@/lib/ops/audit";
@@ -460,6 +461,53 @@ export async function reviveMembershipToGrace(
   return { success: true, invoiceUrl: invoiceResult.invoiceUrl };
 }
 
+type OpenDuesInvoice = { id: string; stripe_invoice_id: string | null; status: string };
+
+/**
+ * The org's open invoice that bills its dues, newest first: one that buys a
+ * coverage period, or a conference invoice whose order carries the dues as its
+ * own line (Kivuto, 2026-11). The same two kinds owedDuesDueDate reads.
+ *
+ * Never any other open invoice. A booth, or the tax left over from an August
+ * correction, is not a renewal: returned here, it would be what the org is
+ * shown to pay, and its dues would never be billed.
+ *
+ * Throws when it can't read: "could not read" is not "nothing owing", and
+ * carrying on would raise a second dues invoice.
+ *
+ * Not exported, so it is not a server action.
+ */
+async function findOpenDuesInvoice(
+  db: ReturnType<typeof createAdminClient>,
+  orgId: string
+): Promise<OpenDuesInvoice | null> {
+  const open = ["draft", "invoiced", "pending_settlement"];
+  const { data: dues, error: duesError } = await db
+    .from("invoices")
+    .select("id, stripe_invoice_id, status")
+    .eq("organization_id", orgId)
+    .in("status", open)
+    .not("billing_period_end", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (duesError) throw new Error(`Could not check open invoices: ${duesError.message}`);
+  if (dues) return dues;
+
+  const { data: combined, error: combinedError } = await db
+    .from("conference_orders")
+    .select(
+      "invoice:invoices!inner(id, stripe_invoice_id, status), items:conference_order_items!inner(offer:conference_entities!inner(kind))"
+    )
+    .eq("organization_id", orgId)
+    .in("invoice.status", open)
+    .eq("items.offer.kind", "membership_renewal")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (combinedError) throw new Error(`Could not check open conference invoices: ${combinedError.message}`);
+  return ((combined ?? []) as unknown as Array<{ invoice: OpenDuesInvoice | null }>)[0]?.invoice ?? null;
+}
+
 /**
  * Raise, finalize and send this organization's renewal invoice, and record the
  * `invoice_generated` event against the cycle it covers.
@@ -484,14 +532,7 @@ async function issueRenewalInvoice(params: {
   const { db, orgId, currentExpiresAt, actorId, reason } = params;
 
   try {
-    const { data: existingInvoice } = await db
-      .from("invoices")
-      .select("id, stripe_invoice_id, status")
-      .eq("organization_id", orgId)
-      .in("status", ["draft", "invoiced", "pending_settlement"])
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const existingInvoice = await findOpenDuesInvoice(db, orgId);
 
     let stripeInvoiceId: string | null;
 
@@ -555,8 +596,9 @@ async function issueRenewalInvoice(params: {
  * coverage dates are identical whichever path
  * triggers it — only the timing differs.
  *
- * Idempotent: if an unpaid invoice already exists for this org, returns its
- * existing Stripe hosted URL instead of generating a duplicate.
+ * Idempotent: if an unpaid dues invoice already exists for this org, returns
+ * its existing Stripe hosted URL instead of generating a duplicate. An org
+ * whose paid coverage isn't up for renewal yet is told so, and not billed.
  */
 export async function renewMembershipNow(
   orgId: string
@@ -597,6 +639,20 @@ export async function renewMembershipNow(
     };
   }
 
+  // Paid up: nothing to renew yet. The org page hides the button on this same
+  // rule, but a tab left open from before they paid still has it. NSCC paid
+  // their reactivation on 2026-11-06, clicked again in the first tab two
+  // minutes later, and was billed for 2027-28.
+  if (
+    org.membership_expires_at &&
+    !isRenewalWindowOpen(org.membership_expires_at, await getRenewalConfig())
+  ) {
+    return {
+      success: false,
+      error: `Your membership is paid through ${formatMemberFacingDate(org.membership_expires_at)}. There's nothing to renew yet.`,
+    };
+  }
+
   // A membership-renewal cart line added by the conference-commerce
   // bundle (lib/actions/conference-commerce.ts's membership gate) is a
   // completely separate billing artifact from `invoices` — it only becomes
@@ -625,14 +681,12 @@ export async function renewMembershipNow(
   // an org that clicks "Renew Now" twice, or that already has a
   // cron-generated invoice waiting, should land on the same invoice both
   // times.
-  const { data: existingInvoice } = await db
-    .from("invoices")
-    .select("id, stripe_invoice_id, status")
-    .eq("organization_id", orgId)
-    .in("status", ["draft", "invoiced", "pending_settlement"])
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  let existingInvoice: OpenDuesInvoice | null;
+  try {
+    existingInvoice = await findOpenDuesInvoice(db, orgId);
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "Could not check open invoices." };
+  }
 
   let stripeInvoiceId: string | null;
 

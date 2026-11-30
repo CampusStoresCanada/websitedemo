@@ -81,11 +81,23 @@ function dbReturning(
           select: () => b,
           eq: () => b,
           in: () => b,
+          not: () => b,
           order: () => b,
           limit: () => b,
           maybeSingle: async () => ({ data: opts.existingInvoice ?? null, error: null }),
         });
         return b;
+      }
+      if (table === "conference_orders") {
+        const o: Record<string, unknown> = {};
+        Object.assign(o, {
+          select: () => o,
+          eq: () => o,
+          in: () => o,
+          order: () => o,
+          limit: async () => ({ data: [], error: null }),
+        });
+        return o;
       }
       if (table === "renewal_events") {
         return { insert: async () => ({ error: null }) };

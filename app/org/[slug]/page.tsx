@@ -34,7 +34,7 @@ import { getNewPartnerJoinedOn } from "@/lib/membership/new-partner-spotlight";
 import { listConferenceOffers, type ConferenceOffer, type EntityKind } from "@/lib/actions/conference-entities";
 import { SALES_OPEN_STATUSES } from "@/lib/constants/conference";
 import { getRenewalConfig } from "@/lib/policy/engine";
-import { nextCycleStartOnOrAfter } from "@/lib/membership/renewal-activation";
+import { isRenewalWindowOpen } from "@/lib/membership/renewal-activation";
 import {
   getManualEditMarks,
   surveyYearIsPublished,
@@ -631,17 +631,7 @@ export default async function OrgProfilePage({ params, searchParams }: PageProps
       const locks = await graceLocksAt(createAdminClient(), organization.id, started, graceDays);
       graceDays = Math.round((locks.getTime() - started.getTime()) / 86_400_000);
     }
-    const maxReminderDay = Math.max(...renewalConfig.reminder_days);
-    // No per-org expiry yet (never completed a renewal cycle) — count down to
-    // the same shared cycle-start date the reminder cron falls back to
-    // (lib/renewal/jobs.ts), instead of treating "no date" as "always open."
-    const targetExpiry =
-      organization.membership_expires_at ??
-      nextCycleStartOnOrAfter(new Date(), renewalConfig.cycle_start_month_day);
-    const daysUntilExpiry = Math.ceil(
-      (new Date(targetExpiry).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-    );
-    renewalWindowOpen = daysUntilExpiry <= maxReminderDay;
+    renewalWindowOpen = isRenewalWindowOpen(organization.membership_expires_at ?? null, renewalConfig);
   }
 
   // Admin handover state. Loaded here rather than on a dedicated admin page —

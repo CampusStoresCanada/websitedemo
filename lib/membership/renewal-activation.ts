@@ -74,6 +74,25 @@ export function nextCycleStartOnOrAfter(date: Date, cycleStartMonthDay: string):
 }
 
 /**
+ * Can an org renew yet: is its expiry within the longest reminder's reach (or
+ * past)? With no expiry on file it counts down to the next shared cycle start,
+ * the date the reminder cron falls back to.
+ *
+ * One answer for the org page, which shows the renewal card on it, and
+ * renewMembershipNow, which must enforce it: a tab left open from before they
+ * paid still has the button.
+ */
+export function isRenewalWindowOpen(
+  expiresAt: string | null,
+  config: { reminder_days: number[]; cycle_start_month_day: string },
+  now: Date = new Date()
+): boolean {
+  const target = expiresAt ?? nextCycleStartOnOrAfter(now, config.cycle_start_month_day);
+  const daysUntilExpiry = Math.ceil((new Date(target).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+  return daysUntilExpiry <= Math.max(...config.reminder_days);
+}
+
+/**
  * True when `today` is within the admin-configured pre-renewal skip-stub
  * window (renewal.pre_renewal_skip_stub_days) of the next cycle-start
  * anniversary — the point past which a signup is priced/covered as the year
