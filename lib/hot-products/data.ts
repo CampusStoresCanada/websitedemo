@@ -32,9 +32,11 @@ export type Showcase = {
   slotsCloseAt: string;
   conferenceId: string | null;
   joinUrl: string | null;
+  /** The Circle event people RSVP to. */
+  circleEventId: number | null;
 };
 
-const SHOWCASE_COLUMNS = "id, name, starts_at, ends_at, slots_close_at, conference_id, join_url";
+const SHOWCASE_COLUMNS = "id, name, starts_at, ends_at, slots_close_at, conference_id, join_url, circle_event_id";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toShowcase(row: any): Showcase {
@@ -46,6 +48,7 @@ function toShowcase(row: any): Showcase {
     slotsCloseAt: row.slots_close_at,
     conferenceId: row.conference_id,
     joinUrl: row.join_url,
+    circleEventId: row.circle_event_id === null ? null : Number(row.circle_event_id),
   };
 }
 

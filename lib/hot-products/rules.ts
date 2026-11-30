@@ -19,6 +19,9 @@ export const WHY_HOT_MAX = 220;
 export const VENDOR_NAME_MAX = 80;
 export const PRESENTER_NAME_MAX = 80;
 
+/** Thirty seconds to call them up, then two minutes: the length of the OBS countdown. */
+export const SLOT_SECONDS = 150;
+
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 /** The organization-images bucket's own limit. */
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;

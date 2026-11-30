@@ -61,11 +61,11 @@ export function buildActionIcs(params: ActionIcsParams): string {
   return lines.map(foldLine).join("\r\n") + "\r\n";
 }
 
-function formatIcsDateTime(d: Date): string {
+export function formatIcsDateTime(d: Date): string {
   return d.toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
 }
 
-function escapeIcs(s: string): string {
+export function escapeIcs(s: string): string {
   return s
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
@@ -73,7 +73,7 @@ function escapeIcs(s: string): string {
     .replace(/\n/g, "\\n");
 }
 
-function foldLine(line: string): string {
+export function foldLine(line: string): string {
   if (line.length <= 75) return line;
   const chunks: string[] = [line.slice(0, 75)];
   let i = 75;

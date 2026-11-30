@@ -4,7 +4,9 @@ import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import JoinLinkForm from "@/components/hot-products/JoinLinkForm";
 import { formatDeadline } from "@/lib/benchmarking/deadline";
 import { loadCurrentShowcase, loadExhibitors, loadHotProducts } from "@/lib/hot-products/data";
+import { loadShowcaseRsvps } from "@/lib/hot-products/mail";
 import {
+  SLOT_SECONDS,
   formatMargin,
   formatPrice,
   hotProductGaps,
@@ -68,9 +70,10 @@ export default async function AdminHotProductsPage({
 
   // Test schools are left out of the real list; ?test=1 shows a rehearsal.
   const includeTest = (await searchParams).test === "1";
-  const [entries, exhibitors] = await Promise.all([
+  const [entries, exhibitors, rsvps] = await Promise.all([
     loadHotProducts(showcase.id, { includeTest }),
     loadExhibitors(showcase.conferenceId),
+    loadShowcaseRsvps(showcase),
   ]);
 
   const order = runningOrder(entries, showcase.slotsCloseAt);
@@ -104,7 +107,7 @@ export default async function AdminHotProductsPage({
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-gray-900">
-          Running order <span className="font-normal text-gray-500">({order.length}, about {order.length * 2} minutes)</span>
+          Running order <span className="font-normal text-gray-500">({order.length}, about {Math.round((order.length * SLOT_SECONDS) / 60)} minutes)</span>
         </h2>
         {order.length === 0 ? (
           <p className="text-sm text-gray-600">Nobody has added a product yet.</p>
@@ -190,6 +193,34 @@ export default async function AdminHotProductsPage({
           </ul>
         </section>
       )}
+
+      <section className="space-y-2 text-sm text-gray-700">
+        <h2 className="text-lg font-semibold text-gray-900">RSVPs and emails</h2>
+        {!rsvps ? (
+          <p>Nobody can RSVP yet. This fills in within an hour of the Circle event being published.</p>
+        ) : (
+          <>
+            <p>
+              {rsvps.members} members have RSVP&apos;d. Emails sent: {rsvps.sent.calendar} calendar files,{" "}
+              {rsvps.sent.add} add your product, {rsvps.sent.last_call} last calls, {rsvps.sent.tomorrow} day-before.
+            </p>
+            {!showcase.joinUrl && (
+              <p className="font-medium text-[#C81E22]">Emails are waiting for the join link above.</p>
+            )}
+            {rsvps.failed.length > 0 && (
+              <p className="font-medium text-[#C81E22]">
+                Email failed: {rsvps.failed.map((f) => `${f.email} (${f.error})`).join(", ")}
+              </p>
+            )}
+            {rsvps.unmatched.length > 0 && (
+              <p className="text-gray-600">
+                RSVP&apos;d in Circle with no login here, so no email goes to them. Vendors can be in this list:{" "}
+                {rsvps.unmatched.join(", ")}
+              </p>
+            )}
+          </>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runFullCircleEventSync } from "@/lib/circle/event-sync";
+import { sendHotProductMail } from "@/lib/hot-products/mail";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const CRON_SECRET = process.env.CRON_SECRET;
 
@@ -10,6 +12,9 @@ const CRON_SECRET = process.env.CRON_SECRET;
  *
  * 1. Pull new/updated Circle events → insert or update as website events
  * 2. Reconcile Circle RSVPs → create event_registrations for matched users
+ *
+ * 3. Email the Hot Products Showcase calendar file and reminders to members
+ *    who RSVPd.
  *
  * Website → Circle push is handled inline at publish time (approveEvent action).
  * This cron handles the inbound direction + RSVP catch-up.
@@ -23,7 +28,18 @@ export async function GET(request: NextRequest) {
   try {
     const result = await runFullCircleEventSync();
     console.log("[cron/circle-event-sync]", result);
-    return NextResponse.json({ ok: true, ...result });
+
+    // Rides this run because it follows the RSVPs this run just brought in. Its
+    // own failure must not report the sync as failed.
+    let hotProducts: Awaited<ReturnType<typeof sendHotProductMail>> | { error: string };
+    try {
+      hotProducts = await sendHotProductMail();
+    } catch (err) {
+      console.error("[cron/circle-event-sync] hot product mail failed:", err);
+      hotProducts = { error: err instanceof Error ? err.message : "Unknown error" };
+    }
+
+    return NextResponse.json({ ok: true, ...result, hotProducts });
   } catch (error) {
     console.error("[cron/circle-event-sync] Unhandled error:", error);
     return NextResponse.json(
