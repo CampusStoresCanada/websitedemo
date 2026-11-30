@@ -104,6 +104,9 @@ export type TemplateKey =
   | "bursary_request_received"
   | "bursary_request_approved"
   | "bursary_request_denied"
+  // Hot Products Showcase (lib/hot-products/invites.ts): once to each member who
+  // RSVPs. Transactional.
+  | "hot_products_invite"
   // Expense claims (lib/actions/expense-claims.ts): any program. Told to the
   // people who filled the claim in. Transactional.
   | "expense_claim_received"

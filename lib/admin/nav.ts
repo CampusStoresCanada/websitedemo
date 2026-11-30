@@ -224,6 +224,13 @@ export const NAV_GROUPS: NavGroup[] = [
         matchPrefix: "/admin/events",
       },
       {
+        href: "/admin/hot-products",
+        label: "Hot Products",
+        title: "Hot Products Showcase",
+        description: "Running order, vendor tags and the deck for the members' product showcase.",
+        matchPrefix: "/admin/hot-products",
+      },
+      {
         href: "/admin/contact",
         label: "Contact Inquiries",
         description: "Inbound contact form submissions, including IDN requests.",
