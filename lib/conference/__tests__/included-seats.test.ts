@@ -122,6 +122,15 @@ describe("a registration's included events", () => {
     expect(holder("mg-2")).toBe("bob");
   });
 
+  it("include a session given to this purchase's registrations", async () => {
+    balances.push({ id: "bal-session", purchase_id: "pur-1" });
+    seats.push({ id: "bid-1", balance_id: "bal-session", entity_id: "big-ideas", seat_index: 1, holder: null, kind: "session" });
+    await seatIncludedEvents(db(), "conf-1", "reg-1", "karen");
+    expect(holder("bid-1")).toBe("karen");
+    await freeIncludedEvents(db(), "conf-1", "reg-1", "karen");
+    expect(holder("bid-1")).toBeNull();
+  });
+
   it("still follow the registration after it is switched to the CANCOLL-funded one", async () => {
     // The switch moves the registration onto a $0 purchase of the funded
     // offer; the reception and offsite stay on the purchase the school paid for.

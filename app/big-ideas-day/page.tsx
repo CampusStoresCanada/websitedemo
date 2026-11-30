@@ -142,7 +142,7 @@ export default async function BigIdeasDayPage({
     .eq("conference_id", conference.id)
     .eq("role", "involved_in")
     .eq("to_entity_id", session.id);
-  const admitting = new Set((involvedRefs ?? []).map((r) => r.from_entity_id));
+  const admitting = new Set([session.id, ...(involvedRefs ?? []).map((r) => r.from_entity_id)]);
   const alreadyIn = (reach ?? []).some((b) => b.entity_id && admitting.has(b.entity_id));
 
   /*

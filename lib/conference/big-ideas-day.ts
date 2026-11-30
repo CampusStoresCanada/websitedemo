@@ -228,7 +228,8 @@ export type PartnerInRoom = { id: string; name: string; logoUrl: string | null }
  * The partners taking part in Big Ideas Day. Two ways in:
  *
  *   1. They hold something the schedule says admits to the session: the Big
- *      Ideas Day rates, sold to partners who are not exhibiting.
+ *      Ideas Day rates, sold to partners who are not exhibiting. Or they hold
+ *      the session itself: places given with a booth (Randmar, 2026-11-30).
  *   2. They are exhibiting AND are a course materials partner (Steve,
  *      2026-11-20). Exhibitors were never offered a rate, because the day is
  *      theirs already, but nothing said so: VitalSource and Kivuto held booths
@@ -251,13 +252,11 @@ export async function loadPartnersInRoom(db: Db, conferenceId: string, sessionId
     .eq("conference_id", conferenceId)
     .eq("role", "involved_in")
     .eq("to_entity_id", sessionId);
-  const admitting = (admittingRefs ?? []).map((r) => r.from_entity_id);
+  const admitting = [sessionId, ...(admittingRefs ?? []).map((r) => r.from_entity_id)];
 
   const orgFields = "organizations(id, name, type, is_test, logo_url, primary_category)";
   const [{ data: rateHolders }, { data: boothHolders }] = await Promise.all([
-    admitting.length
-      ? db.from("entity_balances").select(orgFields).eq("conference_id", conferenceId).in("entity_id", admitting)
-      : Promise.resolve({ data: [] as never[] }),
+    db.from("entity_balances").select(orgFields).eq("conference_id", conferenceId).in("entity_id", admitting),
     db
       .from("entity_balances")
       .select(`${orgFields}, entity:conference_entities!entity_balances_entity_id_fkey!inner(kind)`)

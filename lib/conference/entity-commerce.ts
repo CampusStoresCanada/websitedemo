@@ -336,7 +336,15 @@ export function summarizeAgenda(
   const TIMED = new Set(["session", "meal", "event", "meeting"]);
   const held = Array.isArray(entityIds) ? entityIds : [entityIds];
   const onsite = options.onsiteOnly ? onsiteDayIds(byId, options.onsiteDayPolicy) : null;
-  return accessibleThings(held, byId)
+  // What they hold a seat on directly is theirs too. accessibleThings leaves
+  // held things out (a storefront card never lists itself), and a delegate
+  // holds their Meet & Greet and offsite seats directly (included-seats.ts),
+  // so every named delegate's badge dropped both (found 2026-11-30).
+  const own = [...new Set(held)].flatMap((id) => {
+    const e = byId.get(id);
+    return e ? [{ id, name: e.name, kind: e.kind }] : [];
+  });
+  return [...accessibleThings(held, byId), ...own]
     .filter((t) => TIMED.has(t.kind))
     // Admin override: anything explicitly flagged off is kept off the badge,
     // whatever its kind. The card is small and what belongs on it is a

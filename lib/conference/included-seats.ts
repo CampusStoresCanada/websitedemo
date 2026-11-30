@@ -4,6 +4,14 @@ import { loadSeatHoldings, setSeatHolder, type SeatHolding } from "@/lib/confere
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 /**
+ * What can come along with a registration as a seat of its own: receptions and
+ * the offsite, and a session given to particular people. Randmar's booth comes
+ * with Big Ideas Day (Steve, 2026-11-30), which Connected booth staff don't
+ * have, so its four passes each carry a Big Ideas Day seat.
+ */
+const INCLUDED_KINDS = ["event", "session"] as const;
+
+/**
  * A registration carries everything it includes (Stephen, 2026-10-21: "delegate
  * tickets should just hold everything they're entitled to to whoever is
  * assigned it").
@@ -73,7 +81,7 @@ async function siblingEventSeats(
   const { seats } = await loadSeatHoldings(db, {
     conferenceId,
     balanceIds,
-    entityKinds: ["event"],
+    entityKinds: [...INCLUDED_KINDS],
     ...(registration.organizationId ? { organizationId: registration.organizationId } : {}),
   });
   return seats

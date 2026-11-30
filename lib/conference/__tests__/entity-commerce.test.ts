@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandOffer, offerGrants, resolveAccess, accessibleThings, admittedDates } from "../entity-commerce";
+import { expandOffer, offerGrants, resolveAccess, accessibleThings, admittedDates, summarizeAgenda } from "../entity-commerce";
 import { indexById } from "../entity-graph";
 import type { BuildEntity, EntityRefView } from "../../actions/conference-entities";
 
@@ -135,5 +135,30 @@ describe("admittedDates — the dates a badge is good for at check-in", () => {
 
   it("merges everything a person holds", () => {
     expect(admittedDates(["bipass", "off"], conferenceWorld())).toEqual(["2027-02-03", "2027-02-04"]);
+  });
+});
+
+describe("summarizeAgenda — what a badge back prints", () => {
+  const day = thing({ id: "mon", kind: "day", name: "Mon, Feb 1", attributes: { date: "2027-02-01" } });
+  const reception = thing({
+    id: "meet", kind: "event", name: "Meet & Greet Reception", attributes: { start_time: "18:00" },
+    refs: [ref("mon", "Mon, Feb 1", "day", "when")],
+  });
+  const reg = thing({ id: "full", kind: "registration", name: "Full", refs: [ref("meet", "Meet & Greet Reception", "event", "includes", 1)] });
+  const booth = thing({ id: "staff", kind: "registration", name: "Booth staff" });
+  const byId = indexById([day, reception, reg, booth]);
+
+  it("keeps an event the registration includes when the person holds its seat directly", () => {
+    const names = summarizeAgenda(["full", "meet"], byId).map((i) => i.name);
+    expect(names).toEqual(["Meet & Greet Reception"]);
+  });
+
+  it("prints a place held on its own, beside a registration that doesn't include it", () => {
+    expect(summarizeAgenda(["staff", "meet"], byId).map((i) => i.name)).toEqual(["Meet & Greet Reception"]);
+    expect(summarizeAgenda(["staff"], byId)).toEqual([]);
+  });
+
+  it("never prints the registration itself", () => {
+    expect(summarizeAgenda("full", byId).map((i) => i.id)).toEqual(["meet"]);
   });
 });
