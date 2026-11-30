@@ -33,6 +33,7 @@ const CARD = "#e6e6e6";
 const ROW = "#f2f2f2";
 const TRACK = "#ccc";
 const MUTED = "#999";
+const LATE = "#a3282b";
 
 const STATUS_STYLE: Record<BursaryStatus, { bg: string; fg: string }> = {
   submitted: { bg: TRACK, fg: "#555" },
@@ -41,7 +42,7 @@ const STATUS_STYLE: Record<BursaryStatus, { bg: string; fg: string }> = {
   fulfilled: { bg: NAVY, fg: "#fff" },
 };
 
-type Tab = "review" | "decided";
+type Tab = "review" | "late" | "decided";
 
 function statusLabel(status: string): string {
   return isBursaryStatus(status) ? BURSARY_STATUS_LABELS[status] : status;
@@ -80,19 +81,30 @@ function Row({
     >
       {/* Institution + who asked */}
       <div className="min-w-0">
-        {row.organizationSlug ? (
-          <Link
-            href={`/org/${row.organizationSlug}`}
-            className="block truncate text-[14px] font-medium hover:underline"
-            style={{ color: NAVY }}
-          >
-            {row.organizationName}
-          </Link>
-        ) : (
-          <p className="truncate text-[14px] font-medium" style={{ color: NAVY }}>
-            {row.organizationName}
-          </p>
-        )}
+        <div className="flex min-w-0 items-center gap-2">
+          {row.organizationSlug ? (
+            <Link
+              href={`/org/${row.organizationSlug}`}
+              className="block truncate text-[14px] font-medium hover:underline"
+              style={{ color: NAVY }}
+            >
+              {row.organizationName}
+            </Link>
+          ) : (
+            <p className="truncate text-[14px] font-medium" style={{ color: NAVY }}>
+              {row.organizationName}
+            </p>
+          )}
+          {/* Carries its own date: the one below is when the school started. */}
+          {row.request?.late && (
+            <span
+              className="shrink-0 rounded-full px-2 py-[1px] text-[11px] font-semibold text-white"
+              style={{ background: LATE }}
+            >
+              Late{row.request.submittedOn && ` · ${row.request.submittedOn}`}
+            </span>
+          )}
+        </div>
         <p className="truncate text-[12px]" style={{ color: MUTED }}>
           {row.contactName} ·{" "}
           <a href={`mailto:${row.contactEmail}`} className="hover:underline">
@@ -203,7 +215,8 @@ export function BursaryQueueWidget({ data }: { data: BursaryQueueData }) {
 
   const awaiting = useMemo(() => data.rows.filter((r) => r.status === "submitted"), [data.rows]);
   const decided = useMemo(() => data.rows.filter((r) => r.status !== "submitted"), [data.rows]);
-  const visible = tab === "review" ? awaiting : decided;
+  const late = useMemo(() => data.rows.filter((r) => r.request?.late), [data.rows]);
+  const visible = tab === "review" ? awaiting : tab === "late" ? late : decided;
 
   async function onSetStatus(id: string, status: BursaryStatus) {
     setBusyId(id);
@@ -231,14 +244,14 @@ export function BursaryQueueWidget({ data }: { data: BursaryQueueData }) {
 
   // A render helper, not a component: a component declared inside render is a
   // new type every render (react-hooks/static-components).
-  const tabButton = (id: Tab, label: string) => (
+  const tabButton = (id: Tab, label: string, color = NAVY) => (
     <button
       type="button"
       onClick={() => setTab(id)}
       className="pb-1.5 text-[15px] font-medium transition-colors"
       style={{
-        color: tab === id ? NAVY : "#9a9b9b",
-        borderBottom: tab === id ? `2px solid ${NAVY}` : "2px solid transparent",
+        color: tab === id || color !== NAVY ? color : "#9a9b9b",
+        borderBottom: tab === id ? `2px solid ${color}` : "2px solid transparent",
       }}
     >
       {label}
@@ -258,6 +271,9 @@ export function BursaryQueueWidget({ data }: { data: BursaryQueueData }) {
 
       <div className="mb-3 flex items-center gap-6">
         {tabButton("review", `Received (${awaiting.length})`)}
+        {/* The list opens on whoever started first, so late ones sit at the
+            bottom of a scroll. Their own tab keeps them in sight. */}
+        {late.length > 0 && tabButton("late", `Late (${late.length})`, LATE)}
         {tabButton("decided", `Decided (${decided.length})`)}
         {/* The proof CANCOLL asks for afterwards: each institution's meetings,
             and which the booth check-in cards confirmed. */}
@@ -279,7 +295,11 @@ export function BursaryQueueWidget({ data }: { data: BursaryQueueData }) {
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
         {visible.length === 0 ? (
           <div className="rounded-2xl py-10 text-center text-[13px]" style={{ background: ROW, color: MUTED }}>
-            {tab === "review" ? "Every application has a decision." : "No decisions recorded yet."}
+            {tab === "review"
+              ? "Every application has a decision."
+              : tab === "late"
+                ? "No late requests."
+                : "No decisions recorded yet."}
           </div>
         ) : (
           visible.map((row) => (

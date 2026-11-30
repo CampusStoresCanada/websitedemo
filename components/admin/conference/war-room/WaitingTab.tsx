@@ -161,6 +161,9 @@ function WaitingRow({ item }: { item: WaitingItem }) {
             <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">Urgent</span>
           ) : null}
           <span className="rounded bg-gray-100 px-1.5 py-0.5 font-medium text-gray-700">{KIND_LABEL[item.kind]}</span>
+          {item.late ? (
+            <span className="rounded bg-[#a3282b] px-1.5 py-0.5 text-[11px] font-semibold text-white">Late</span>
+          ) : null}
           <span className="font-medium text-gray-800">{name}</span>
           {item.org ? <span>{item.org}</span> : null}
           <span>· {whenMountain(item.since)}</span>

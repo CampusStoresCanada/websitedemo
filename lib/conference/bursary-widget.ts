@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { formatDayMonth, parseSupabaseTimestamp, isValidDate } from "@/lib/time/supabase-timestamp";
 import { abbreviateProvince } from "@/lib/constants/provinces";
 import { loadSupportedSeats } from "@/lib/conference/bursary-access";
+import { bursaryRequestLate } from "@/lib/conference/bursary-request";
 
 /**
  * The travel-bursary review queue, for the admin console widget.
@@ -62,6 +63,8 @@ export interface BursaryApplicationRow {
     submittedOn: string | null;
     /** When submitted (ISO). */
     submittedAt: string;
+    /** Submitted on or after the date staff count as late (bursary_late_from). */
+    late: boolean;
     /** Hotel nights covered: 3, or 4 when they can't get home Thursday night. */
     hotelNights: number | null;
     /** For a prepay request: when CSC booked it. Null while it waits on us. */
@@ -136,7 +139,12 @@ export async function loadBursaryApplications(
   // The delegate is whoever holds the school's supported registration, read
   // now (bursary-access.ts): a swap on the org page moves the support without
   // touching this row.
-  const supported = await loadSupportedSeats(db, conferenceId);
+  const [supported, { data: conference, error: conferenceError }] = await Promise.all([
+    loadSupportedSeats(db, conferenceId),
+    db.from("conference_instances").select("bursary_late_from").eq("id", conferenceId).maybeSingle(),
+  ]);
+  if (conferenceError) throw new Error(`Failed to load the bursary late date: ${conferenceError.message}`);
+  const lateFrom = conference?.bursary_late_from ?? null;
 
   return rows.map((r) => ({
     id: r.id,
@@ -162,6 +170,7 @@ export async function loadBursaryApplications(
           payment: r.payment_preference,
           submittedOn: formatDayMonth(r.requested_at, "America/Edmonton"),
           submittedAt: r.requested_at,
+          late: bursaryRequestLate(r.requested_at, lateFrom),
           hotelNights: r.hotel_nights,
           prepayBookedAt: r.prepay_booked_at,
           seatPicked: supported.has(r.organization_id) || !!r.delegate,

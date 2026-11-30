@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bursaryRequestGaps,
+  bursaryRequestLate,
   bursaryRequestOpen,
   isBursaryRequestField,
   validateBursaryAnswer,
@@ -136,5 +137,27 @@ describe("attendanceTermsHtml (MOU Schedule B)", async () => {
     const html = attendanceTermsHtml({ funded: true, designated: true, institution: "A&B <College>" });
     expect(html).toContain("A&amp;B &lt;College&gt;");
     expect(html).not.toContain("—");
+  });
+});
+
+describe("a late request, for staff", () => {
+  const lateFrom = "2026-12-01T08:00:00+00:00";
+
+  it("is one submitted at or after the late date", () => {
+    expect(bursaryRequestLate("2026-12-01T07:59:59+00:00", lateFrom)).toBe(false);
+    expect(bursaryRequestLate("2026-12-01T08:00:00+00:00", lateFrom)).toBe(true);
+    expect(bursaryRequestLate("2027-01-10T15:00:00+00:00", lateFrom)).toBe(true);
+  });
+
+  it("is never one that wasn't submitted", () => {
+    expect(bursaryRequestLate(null, lateFrom)).toBe(false);
+  });
+
+  it("does not exist when the conference has no late date", () => {
+    expect(bursaryRequestLate("2027-01-10T15:00:00+00:00", null)).toBe(false);
+  });
+
+  it("reads both timestamp shapes Postgres hands back", () => {
+    expect(bursaryRequestLate("2026-12-02 00:00:00+00", "2026-12-01 08:00:00+00")).toBe(true);
   });
 });

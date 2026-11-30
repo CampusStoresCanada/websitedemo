@@ -49,6 +49,8 @@ export type WaitingItem = {
   urgent: boolean;
   /** For an ask: Ask CSC, or the page it was raised on. */
   source?: string;
+  /** For a bursary request: it came in late (bursary_late_from). */
+  late?: boolean;
   /** For a swap-cap request: how many extra swaps. */
   extraSwaps?: number;
 };
@@ -175,6 +177,7 @@ export async function loadWaitingOnUs(conferenceId: string): Promise<WaitingOnUs
         details: [app.notes, app.contactEmail, app.province].filter(Boolean).join(" · ") || null,
         since: app.request.submittedAt,
         urgent: false,
+        late: app.request.late,
       });
     }
     // "Something clearly should tell us that they need us to pay in advance"
@@ -196,6 +199,7 @@ export async function loadWaitingOnUs(conferenceId: string): Promise<WaitingOnUs
             .join(" · ") || null,
         since: app.request.submittedAt,
         urgent: false,
+        late: app.request.late,
       });
     }
   }

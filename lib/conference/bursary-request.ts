@@ -28,6 +28,8 @@
  *     approve the claim, and that is the approval.
  */
 
+import { isValidDate, parseSupabaseTimestamp } from "@/lib/time/supabase-timestamp";
+
 export const BURSARY_PAYMENT_PREFERENCES = ["reimburse", "prepay"] as const;
 export type BursaryPaymentPreference = (typeof BURSARY_PAYMENT_PREFERENCES)[number];
 
@@ -139,6 +141,22 @@ export function bursaryRequestOpen(closesAt: string | null | undefined, now: Dat
   if (!closesAt) return true;
   const boundary = Date.parse(closesAt);
   return Number.isNaN(boundary) ? true : now.getTime() < boundary;
+}
+
+/**
+ * Did this request come in late, for staff? `lateFrom` is the conference's
+ * `bursary_late_from`, inclusive; no date set means nothing is late. Judged on
+ * when the school SUBMITTED, never on when it started: a request begun in
+ * August and sent in December is late (Steve, 2026-11-30). It closes nothing.
+ */
+export function bursaryRequestLate(
+  submittedAt: string | null | undefined,
+  lateFrom: string | null | undefined
+): boolean {
+  if (!submittedAt || !lateFrom) return false;
+  const submitted = parseSupabaseTimestamp(submittedAt);
+  const boundary = parseSupabaseTimestamp(lateFrom);
+  return isValidDate(submitted) && isValidDate(boundary) && submitted.getTime() >= boundary.getTime();
 }
 
 export type HotelRate = { nightCents: number | null; taxBps: number | null };

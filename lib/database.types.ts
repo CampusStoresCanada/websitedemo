@@ -4768,6 +4768,7 @@ export type Database = {
           bursary_goal_cents: number | null
           bursary_hotel_night_cents: number | null
           bursary_hotel_tax_bps: number | null
+          bursary_late_from: string | null
           bursary_request_closes_at: string | null
           cart_reservation_minutes: number
           catering_cutoff: string | null
@@ -4819,6 +4820,7 @@ export type Database = {
           bursary_goal_cents?: number | null
           bursary_hotel_night_cents?: number | null
           bursary_hotel_tax_bps?: number | null
+          bursary_late_from?: string | null
           bursary_request_closes_at?: string | null
           cart_reservation_minutes?: number
           catering_cutoff?: string | null
@@ -4870,6 +4872,7 @@ export type Database = {
           bursary_goal_cents?: number | null
           bursary_hotel_night_cents?: number | null
           bursary_hotel_tax_bps?: number | null
+          bursary_late_from?: string | null
           bursary_request_closes_at?: string | null
           cart_reservation_minutes?: number
           catering_cutoff?: string | null
