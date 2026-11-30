@@ -151,8 +151,21 @@ export async function loadReviewsForYear(
   return rows.map((r) => [r.benchmarking_id, shape(r, names)]);
 }
 
-/** Everyone who could be handed a store to read. */
-export async function loadReviewers(): Promise<{ id: string; name: string }[]> {
+/**
+ * Everyone who could be handed a store to read.
+ *
+ * ⛔ Carries the email because a display name is not an identity. Two profiles
+ * for one person is normal here and neither is wrong: Kathy Wood has
+ * kathy.wood@kpu.ca, which she signs in with, and a dormant
+ * kathryn.wood2@kpu.ca from the February import. Only one holds a benchmarking
+ * capability today, so the list happens to be unambiguous — but a picker whose
+ * options are display names alone would render two identical "Kathy Wood"
+ * entries the day the second one is granted anything, and record whichever was
+ * clicked without a trace of which person it meant.
+ */
+export async function loadReviewers(): Promise<
+  { id: string; name: string; email: string | null }[]
+> {
   const g = await guard();
   if (!g.ok) return [];
 
@@ -179,8 +192,23 @@ export async function loadReviewers(): Promise<{ id: string; name: string }[]> {
     if (id && !byId.has(id)) byId.set(id, (r.display_name as string | null) || "(no name)");
   }
 
+  /*
+    The email is only in auth.users: profiles has no email column, and a
+    contacts row is keyed (person, org) so a reviewer can own several. Same
+    getUserById fan-out as lib/benchmarking/note-notifications.ts, and bounded
+    by the capability list — six people hold one today.
+  */
+  const ids = [...byId.keys()];
+  const emails = new Map<string, string | null>();
+  await Promise.all(
+    ids.map(async (id) => {
+      const { data } = await db.auth.admin.getUserById(id);
+      emails.set(id, data?.user?.email ?? null);
+    }),
+  );
+
   return [...byId.entries()]
-    .map(([id, name]) => ({ id, name }))
+    .map(([id, name]) => ({ id, name, email: emails.get(id) ?? null }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

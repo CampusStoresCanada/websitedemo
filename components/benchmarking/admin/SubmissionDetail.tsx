@@ -47,7 +47,7 @@ interface SubmissionDetailProps {
   deltaFlags: DeltaFlag[];
   /** The reasonableness review: who has it, what they decided. */
   review: SubmissionReview | null;
-  reviewers: { id: string; name: string }[];
+  reviewers: { id: string; name: string; email: string | null }[];
   /** benchmarking_notes: a note the store left against one field. */
   fieldNotes: {
     id: string;

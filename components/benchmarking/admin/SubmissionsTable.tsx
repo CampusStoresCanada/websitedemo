@@ -119,8 +119,15 @@ export default function SubmissionsTable({
       </div>
 
       {/* Table */}
-      <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-        <table className="w-full">
+      {/*
+        ⛔ overflow-x-auto, not overflow-hidden. Six columns do not fit a narrow
+        window, and hidden silently clipped the last one — the View link, the
+        only way into a submission — straight off the right edge with no scroll
+        bar to say so. Scrolling keeps every column reachable; min-w sets where
+        the squeeze stops, so the org name wraps instead of the row collapsing.
+      */}
+      <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-x-auto">
+        <table className="w-full min-w-[780px]">
           <thead>
             <tr className="border-b border-gray-100">
               {[
@@ -133,7 +140,7 @@ export default function SubmissionsTable({
                 <th
                   key={col.key}
                   onClick={() => setSortBy(col.key as typeof sortBy)}
-                  className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700"
+                  className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider cursor-pointer hover:text-gray-700 whitespace-nowrap"
                 >
                   {col.label}
                   {sortBy === col.key && (
@@ -141,7 +148,8 @@ export default function SubmissionsTable({
                   )}
                 </th>
               ))}
-              <th className="w-10" />
+              {/* Pinned with its column below, so the header stays aligned when scrolled. */}
+              <th className="sticky right-0 w-20 border-l border-gray-100 bg-white" />
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
@@ -155,7 +163,7 @@ export default function SubmissionsTable({
               sorted.map((s) => {
                 const badge = STATUS_BADGE[s.status] ?? STATUS_BADGE.draft;
                 return (
-                  <tr key={s.id} className="hover:bg-gray-50 transition-colors">
+                  <tr key={s.id} className="group hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-gray-900">
@@ -175,7 +183,7 @@ export default function SubmissionsTable({
                         {badge.label}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">
+                    <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
                       {s.updatedAt
                         ? parseUTC(s.updatedAt).toLocaleDateString("en-CA", {
                             month: "short",
@@ -212,7 +220,14 @@ export default function SubmissionsTable({
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    {/*
+                      ⛔ Pinned, not merely scrollable. This is the only way
+                      into a submission, and at a narrow window it was the
+                      column that went over the edge. It needs its own
+                      background because scrolled cells pass underneath it,
+                      and group-hover so a pinned cell still tints with its row.
+                    */}
+                    <td className="sticky right-0 border-l border-gray-100 bg-white px-4 py-3 text-right whitespace-nowrap group-hover:bg-gray-50">
                       <Link
                         href={`/benchmarking/admin/${fiscalYear}/submissions/${s.id}`}
                         className="text-xs text-[#EE2A2E] hover:underline font-medium"

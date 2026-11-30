@@ -25,7 +25,7 @@ export default function SubmissionReviewPanel({
 }: {
   benchmarkingId: string;
   review: SubmissionReview | null;
-  reviewers: { id: string; name: string }[];
+  reviewers: { id: string; name: string; email: string | null }[];
 }) {
   const router = useRouter();
   const [note, setNote] = useState(review?.note ?? "");
@@ -117,9 +117,15 @@ export default function SubmissionReviewPanel({
           className="rounded border border-gray-300 bg-white px-2 py-1.5 text-sm"
         >
           <option value="">Nobody yet</option>
+          {/*
+            Name and email together. The name alone cannot be trusted to
+            identify one person: duplicate profiles for the same human exist in
+            this data, and two identical options would record a choice nobody
+            could later read back.
+          */}
           {reviewers.map((r) => (
             <option key={r.id} value={r.id}>
-              {r.name}
+              {r.email ? `${r.name} (${r.email})` : r.name}
             </option>
           ))}
         </select>
