@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { releasedFiscalYears } from "@/lib/benchmarking/release";
 import { PUBLIC_LISTABLE_ORG_STATUSES, ORG_PROFILE_RESOLVABLE_STATUSES } from "@/lib/membership/status";
 import { PROSPECT_ORG_TYPES } from "@/lib/constants/org-types";
+import { ReadFailedError, readList, readOne } from "@/lib/supabase/read";
 
 /** Org data embedded in a board card contact join. */
 export type OrgForCard = Pick<Organization, "id" | "slug" | "logo_url" | "type" | "membership_status" | "archived_at"> & {
@@ -36,26 +37,20 @@ async function withTimeout<T>(promiseLike: PromiseLike<T>, ms: number, fallback:
 const DB_TIMEOUT = 5000; // 5 seconds
 
 // Fetch all active organizations (members and partners)
+// Throws rather than returning [] when the read fails: to the pickers that use
+// it, an empty list says there are no organizations.
 export async function getOrganizations(): Promise<Organization[]> {
-  const query = supabase
-    .from("organizations")
-    .select("*")
-    .in("membership_status", PUBLIC_LISTABLE_ORG_STATUSES)
-    .is("archived_at", null)
-    .order("name");
-
-  const result = await withTimeout(
-    query,
-    DB_TIMEOUT,
-    { data: null, error: TIMEOUT_ERROR }
+  return readList(
+    "organizations",
+    () =>
+      supabase
+        .from("organizations")
+        .select("*")
+        .in("membership_status", PUBLIC_LISTABLE_ORG_STATUSES)
+        .is("archived_at", null)
+        .order("name"),
+    { timeoutMs: DB_TIMEOUT }
   );
-
-  if (result.error) {
-    console.error("Error fetching organizations:", result.error);
-    return [];
-  }
-
-  return result.data || [];
 }
 
 // Fetch organizations by type
@@ -130,33 +125,28 @@ export async function getPartners(): Promise<Organization[]> {
   return result.data || [];
 }
 
-// Fetch single organization by slug
+// Fetch single organization by slug. Null means there is no such organization;
+// a read that timed out or failed throws, so no page can call it a 404.
 export async function getOrganizationBySlug(
   slug: string
 ): Promise<Organization | null> {
-  const result = await withTimeout(
-    supabase
-      .from("organizations")
-      .select("*")
-      .eq("slug", slug)
-      // A prospect has no membership status, and its page is staff-only
-      // (getOrganizationForViewer withholds it from everyone else).
-      .or(
-        `membership_status.in.(${ORG_PROFILE_RESOLVABLE_STATUSES.join(",")}),` +
-          `type.in.(${PROSPECT_ORG_TYPES.map((t) => `"${t}"`).join(",")})`
-      )
-      .is("archived_at", null)
-      .single(),
-    DB_TIMEOUT,
-    { data: null, error: TIMEOUT_ERROR }
+  return readOne(
+    `organization ${slug}`,
+    () =>
+      supabase
+        .from("organizations")
+        .select("*")
+        .eq("slug", slug)
+        // A prospect has no membership status, and its page is staff-only
+        // (getOrganizationForViewer withholds it from everyone else).
+        .or(
+          `membership_status.in.(${ORG_PROFILE_RESOLVABLE_STATUSES.join(",")}),` +
+            `type.in.(${PROSPECT_ORG_TYPES.map((t) => `"${t}"`).join(",")})`
+        )
+        .is("archived_at", null)
+        .maybeSingle(),
+    { timeoutMs: DB_TIMEOUT }
   );
-
-  if (result.error) {
-    console.error(`Error fetching organization ${slug}:`, result.error);
-    return null;
-  }
-
-  return result.data;
 }
 
 // Fetch contacts for an organization
@@ -169,24 +159,18 @@ export async function getContactsForOrganization(
   // getOrganizationProfile) already apply viewer-based field masking
   // downstream, so this is safe.
   const adminClient = createAdminClient();
-  const result = await withTimeout(
-    adminClient
-      .from("contacts")
-      .select("*")
-      .eq("organization_id", organizationId)
-      .is("archived_at", null)
-      .order("is_primary", { ascending: false })
-      .order("name"),
-    DB_TIMEOUT,
-    { data: null, error: TIMEOUT_ERROR }
+  return readList(
+    "contacts",
+    () =>
+      adminClient
+        .from("contacts")
+        .select("*")
+        .eq("organization_id", organizationId)
+        .is("archived_at", null)
+        .order("is_primary", { ascending: false })
+        .order("name"),
+    { timeoutMs: DB_TIMEOUT }
   );
-
-  if (result.error) {
-    console.error("Error fetching contacts:", result.error);
-    return [];
-  }
-
-  return result.data || [];
 }
 
 // Fetch organization with contacts
@@ -209,22 +193,16 @@ export async function getOrganizationWithContacts(slug: string): Promise<{
 export async function getBrandColorsForOrganization(
   organizationId: string
 ): Promise<BrandColor[]> {
-  const result = await withTimeout(
-    supabase
-      .from("brand_colors")
-      .select("*")
-      .eq("organization_id", organizationId)
-      .order("sort_order"),
-    DB_TIMEOUT,
-    { data: null, error: TIMEOUT_ERROR }
+  return readList(
+    "brand colors",
+    () =>
+      supabase
+        .from("brand_colors")
+        .select("*")
+        .eq("organization_id", organizationId)
+        .order("sort_order"),
+    { timeoutMs: DB_TIMEOUT }
   );
-
-  if (result.error) {
-    console.error("Error fetching brand colors:", result.error);
-    return [];
-  }
-
-  return result.data || [];
 }
 
 // Fetch latest benchmarking data for an organization
@@ -233,13 +211,14 @@ export async function getLatestBenchmarking(
   /** Restrict to released years. Omit to get the newest row whatever its state. */
   onlyYears?: number[],
 ): Promise<Benchmarking | null> {
-  const result = await withTimeout(
+  return readOne(
+    "benchmarking",
     // Service role. This used to read through the anon singleton, and anon lost
     // SELECT on benchmarking in the 2026-08-24 lockdown — so it returned null
     // on every org page from that day, logging an error and rendering nothing.
     // Who may SEE these figures is decided in lib/visibility/data.ts, before
     // the payload is built; it is not, and never was, an RLS decision.
-    (() => {
+    () => {
       /*
         ⛔ `onlyYears` is the committee's release, not a nicety.
 
@@ -254,23 +233,10 @@ export async function getLatestBenchmarking(
         .eq("organization_id", organizationId);
       // A released year is not a reason to publish a draft inside it.
       if (onlyYears) q = q.in("fiscal_year", onlyYears).neq("status", "draft");
-      return q.order("fiscal_year", { ascending: false }).limit(1).single();
-    })(),
-    DB_TIMEOUT,
-    { data: null, error: TIMEOUT_ERROR }
+      return q.order("fiscal_year", { ascending: false }).limit(1).maybeSingle();
+    },
+    { timeoutMs: DB_TIMEOUT }
   );
-
-  if (result.error) {
-    // PGRST116 = no rows found, which is expected
-    // Empty error object = RLS permission denied (also expected for anon users)
-    // "timeout" = our timeout wrapper
-    if (result.error.code && result.error.code !== "PGRST116" && result.error.message !== "timeout") {
-      console.error("Error fetching benchmarking:", result.error);
-    }
-    return null;
-  }
-
-  return result.data;
 }
 
 // Fetch all benchmarking data with organization info for comparison table
@@ -297,8 +263,9 @@ export async function getAllBenchmarking(
   onlyYears?: number[],
 ): Promise<BenchmarkingWithOrg[]> {
   // Service role, not the anon singleton — see the note on getLatestBenchmarking.
-  const result = await withTimeout(
-    (() => {
+  const rows = await readList(
+    "all benchmarking",
+    () => {
       // ⛔ The peer set never carries an unreleased year, for anybody. A store
       // may read back its own figures early; it may not read anyone else's.
       let q = createAdminClient()
@@ -315,27 +282,20 @@ export async function getAllBenchmarking(
       // Nor a draft inside a released one: half the survey is not a figure.
       if (onlyYears) q = q.in("fiscal_year", onlyYears).neq("status", "draft");
       return q.order("fiscal_year", { ascending: false });
-    })(),
-    DB_TIMEOUT,
-    { data: null, error: TIMEOUT_ERROR }
+    },
+    { timeoutMs: DB_TIMEOUT }
   );
-
-  if (result.error) {
-    console.error("Error fetching all benchmarking:", result.error);
-    return [];
-  }
 
   // organization can be null if the FK target was deleted; is_test is
   // filtered here (rather than via the query) because supabase-js can't
   // filter on embedded-relation columns without an inner join, and we still
   // want rows whose organization join failed to be dropped safely too.
-  return ((result.data || []) as BenchmarkingWithOrg[]).filter(
+  return (rows as BenchmarkingWithOrg[]).filter(
     (row) => row.organization && !(row.organization as { is_test?: boolean }).is_test
   );
 }
 
-// Fetch organization with all related data for profile page
-export async function getOrganizationProfile(slug: string): Promise<{
+export interface OrganizationProfile {
   organization: Organization | null;
   contacts: Contact[];
   brandColors: BrandColor[];
@@ -345,7 +305,19 @@ export async function getOrganizationProfile(slug: string): Promise<{
   /** Every year this store has filed, newest first, with its release state. */
   benchmarkingYears: { fiscalYear: number; released: boolean }[];
   allBenchmarking: BenchmarkingWithOrg[];
-}> {
+  /** A benchmarking read failed and was left out. Show this, never store it. */
+  incomplete: boolean;
+}
+
+/**
+ * Fetch organization with all related data for profile page.
+ *
+ * Throws when the organization, its contacts or its brand colours could not be
+ * read: those ARE the page, and a page without its people says they are gone.
+ * Benchmarking is a section only the exchange sees, so a failure there leaves it
+ * out, marked `incomplete`, rather than taking the page from everyone else.
+ */
+export async function getOrganizationProfile(slug: string): Promise<OrganizationProfile> {
   const organization = await getOrganizationBySlug(slug);
 
   if (!organization || !organization.id) {
@@ -357,8 +329,20 @@ export async function getOrganizationProfile(slug: string): Promise<{
       ownLatest: null,
       benchmarkingYears: [],
       allBenchmarking: [],
+      incomplete: false,
     };
   }
+
+  let incomplete = false;
+  const orLeaveOut = async <T>(read: Promise<T>, without: T): Promise<T> => {
+    try {
+      return await read;
+    } catch (error) {
+      if (!(error instanceof ReadFailedError)) throw error;
+      incomplete = true;
+      return without;
+    }
+  };
 
   /*
     Two rows for this store, not one.
@@ -375,13 +359,18 @@ export async function getOrganizationProfile(slug: string): Promise<{
     Status travels with it: the switcher marks an unreleased year rather than
     presenting it as though it were published.
   */
-  const { data: yearRows } = await createAdminClient()
-    .from("benchmarking")
-    .select("fiscal_year, status")
-    .eq("organization_id", organization.id)
-    .order("fiscal_year", { ascending: false });
+  const yearRows = await orLeaveOut(
+    readList("benchmarking years", () =>
+      createAdminClient()
+        .from("benchmarking")
+        .select("fiscal_year, status")
+        .eq("organization_id", organization.id)
+        .order("fiscal_year", { ascending: false })
+    ),
+    []
+  );
 
-  const benchmarkingYears = (yearRows ?? []).map((r) => ({
+  const benchmarkingYears = yearRows.map((r) => ({
     fiscalYear: r.fiscal_year as number,
     released: released.includes(r.fiscal_year as number) && r.status !== "draft",
   }));
@@ -390,9 +379,9 @@ export async function getOrganizationProfile(slug: string): Promise<{
     await Promise.all([
       getContactsForOrganization(organization.id),
       getBrandColorsForOrganization(organization.id),
-      getLatestBenchmarking(organization.id, released),
-      getLatestBenchmarking(organization.id),
-      getAllBenchmarking(released),
+      orLeaveOut(getLatestBenchmarking(organization.id, released), null),
+      orLeaveOut(getLatestBenchmarking(organization.id), null),
+      orLeaveOut(getAllBenchmarking(released), []),
     ]);
 
   return {
@@ -403,6 +392,7 @@ export async function getOrganizationProfile(slug: string): Promise<{
     ownLatest,
     benchmarkingYears,
     allBenchmarking,
+    incomplete,
   };
 }
 

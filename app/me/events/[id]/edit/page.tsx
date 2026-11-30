@@ -2,6 +2,7 @@ import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 import { requireAuthenticated } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import EditEventForm from "@/components/toolkit/EditEventForm";
 import { loginWithNext } from "@/lib/auth/login-redirect";
 
@@ -23,11 +24,13 @@ export default async function MemberEditEventPage({
 
   const db = createAdminClient();
 
-  const { data: event } = await db
-    .from("events")
-    .select("id, title, description, body_html, starts_at, ends_at, is_virtual, location, virtual_link, audience_mode, metadata, status, created_by")
-    .eq("id", id)
-    .single();
+  const event = await readOne("event", () =>
+    db
+      .from("events")
+      .select("id, title, description, body_html, starts_at, ends_at, is_virtual, location, virtual_link, audience_mode, metadata, status, created_by")
+      .eq("id", id)
+      .maybeSingle()
+  );
 
   if (!event) notFound();
 

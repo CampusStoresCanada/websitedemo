@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAuthenticated, isConferenceDeskStaff } from "@/lib/auth/guards";
 import { getPublicConference } from "@/lib/actions/conference";
+import { ifReadable } from "@/lib/supabase/read";
 import { createAdminClient } from "@/lib/supabase/admin";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import { loginWithNext } from "@/lib/auth/login-redirect";
@@ -44,8 +45,9 @@ export default async function ConferenceCheckoutSuccessPage({
   }
   if (!auth.ok) redirect(loginWithNext(`/conference/${year}/${edition}/checkout/success`, query));
 
-  const conferenceResult = await getPublicConference(parseInt(year, 10), edition);
-  if (!conferenceResult.success || !conferenceResult.data) {
+  // The payment went through whether or not the conference could be read.
+  const conferenceResult = await ifReadable(getPublicConference(parseInt(year, 10), edition), null);
+  if (!conferenceResult?.success || !conferenceResult.data) {
     return (
       <main className="max-w-3xl mx-auto py-12 px-4 text-center">
         <h1 className="text-2xl font-semibold text-gray-900">Payment completed</h1>

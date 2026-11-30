@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 
 export const metadata = { title: "Registration confirmed" };
 
@@ -18,11 +19,13 @@ export default async function AttendSuccessPage({
   if (!sessionId) notFound();
 
   const db = createAdminClient();
-  const { data: payment } = await db
-    .from("prospective_registration_payments")
-    .select("id, first_name, organization_name, offer:conference_entities!prospective_registration_payments_offer_entity_id_fkey(name)")
-    .eq("stripe_checkout_session_id", sessionId)
-    .maybeSingle();
+  const payment = await readOne("registration payment", () =>
+    db
+      .from("prospective_registration_payments")
+      .select("id, first_name, organization_name, offer:conference_entities!prospective_registration_payments_offer_entity_id_fkey(name)")
+      .eq("stripe_checkout_session_id", sessionId)
+      .maybeSingle()
+  );
 
   if (!payment) notFound();
 

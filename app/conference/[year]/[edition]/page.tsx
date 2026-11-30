@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList, readOne } from "@/lib/supabase/read";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { getViewerContext } from "@/lib/visibility/viewer";
 import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
@@ -68,12 +69,14 @@ export default async function ConferenceEditionHubPage({
   const canPreviewUnpublished = isGlobalAdminViewer || hasDraftPreviewAccess(viewer.viewerOrgIds);
 
   const db = createAdminClient();
-  const { data: conference } = await db
-    .from("conference_instances")
-    .select("id, name, year, edition_code, status, start_date, end_date, location_venue, location_city, location_province, location_latitude, location_longitude, bursary_goal_cents, hotel_booking_url, hotel_booking_cutoff, hotel_rates, hotel_note")
-    .eq("year", parseInt(year, 10))
-    .eq("edition_code", edition)
-    .maybeSingle();
+  const conference = await readOne(`conference ${year}/${edition}`, () =>
+    db
+      .from("conference_instances")
+      .select("id, name, year, edition_code, status, start_date, end_date, location_venue, location_city, location_province, location_latitude, location_longitude, bursary_goal_cents, hotel_booking_url, hotel_booking_cutoff, hotel_rates, hotel_note")
+      .eq("year", parseInt(year, 10))
+      .eq("edition_code", edition)
+      .maybeSingle()
+  );
 
   const isPublicStatus =
     !!conference && VISIBLE_CONFERENCE_STATUSES.includes(conference.status as (typeof VISIBLE_CONFERENCE_STATUSES)[number]);
@@ -187,16 +190,20 @@ export default async function ConferenceEditionHubPage({
   // map matters most.
   let anonymousFloorPlan: ConferenceFloorPlan | null = null;
   if (!knownOrg && !isGlobalAdminViewer) {
-    const { data: purchases } = await db.from("entity_purchases").select("offer_entity_id").eq("conference_id", conference.id);
-    const claimedIds = new Set((purchases ?? []).map((p) => p.offer_entity_id).filter(Boolean));
-    const { data: boothRows } = await db
-      .from("conference_entities")
-      .select("id, name, price_cents")
-      .eq("conference_id", conference.id)
-      .eq("kind", "booth")
-      .eq("is_for_sale", true)
-      .order("name");
-    anonymousBooths = (boothRows ?? [])
+    const purchases = await readList("booth purchases", () =>
+      db.from("entity_purchases").select("offer_entity_id").eq("conference_id", conference.id)
+    );
+    const claimedIds = new Set(purchases.map((p) => p.offer_entity_id).filter(Boolean));
+    const boothRows = await readList("booths", () =>
+      db
+        .from("conference_entities")
+        .select("id, name, price_cents")
+        .eq("conference_id", conference.id)
+        .eq("kind", "booth")
+        .eq("is_for_sale", true)
+        .order("name")
+    );
+    anonymousBooths = boothRows
       .filter((b) => !claimedIds.has(b.id))
       .map((b) => ({ id: b.id, name: b.name, priceCents: b.price_cents ?? 0 }));
 

@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList } from "@/lib/supabase/read";
 import { parseOrgCategories } from "@/lib/publication/categories";
 import { compareBooths, type DirectoryListing } from "./member-directory-filter";
 
@@ -38,16 +39,18 @@ export type MemberDirectory = {
 
 export async function loadMemberDirectory(conferenceId: string): Promise<MemberDirectory> {
   const db = createAdminClient();
-  const { data } = (await db
-    .from("entity_balances")
-    .select(
-      "entity:conference_entities!entity_balances_entity_id_fkey(kind, name), " +
-      "organizations(id, name, slug, logo_url, company_description, primary_category, is_test)"
-    )
-    .eq("conference_id", conferenceId)) as unknown as { data: BalanceRow[] | null };
+  const data = (await readList("exhibitors", () =>
+    db
+      .from("entity_balances")
+      .select(
+        "entity:conference_entities!entity_balances_entity_id_fkey(kind, name), " +
+        "organizations(id, name, slug, logo_url, company_description, primary_category, is_test)"
+      )
+      .eq("conference_id", conferenceId)
+  )) as unknown as BalanceRow[];
 
   const byOrg = new Map<string, DirectoryListing>();
-  for (const row of data ?? []) {
+  for (const row of data) {
     const entity = Array.isArray(row.entity) ? row.entity[0] : row.entity;
     if (entity?.kind !== "booth") continue;
     const org = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations;

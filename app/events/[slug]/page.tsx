@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { getEventBySlugWithOrgContext, getPublicAttendees } from "@/lib/actions/events";
+import { ifReadable } from "@/lib/supabase/read";
 import { resolveTicketsForUser } from "@/lib/actions/event-tickets";
 import { getOptionalAuthContext, isGlobalAdmin, isSuperAdmin } from "@/lib/auth/guards";
 import { getMeetingFinancialReport } from "@/lib/quickbooks/reports";
@@ -31,8 +32,10 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const result = await getEventBySlugWithOrgContext(slug);
-  if (!result.success) return { title: "Event | Campus Stores Canada" };
+  // The page reads this for itself and answers for a failure; the title must
+  // not fail the page on its own.
+  const result = await ifReadable(getEventBySlugWithOrgContext(slug), null);
+  if (!result?.success) return { title: "Event | Campus Stores Canada" };
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
   return {
     title: `${result.data.title} | Events | Campus Stores Canada`,

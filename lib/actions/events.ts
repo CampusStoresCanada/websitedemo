@@ -7,6 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAuthenticated, requireAdmin, isGlobalAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList, readOne } from "@/lib/supabase/read";
 import { findUserByEmail } from "@/lib/supabase/user-lookup";
 import { parseUTC } from "@/lib/utils";
 import { logAuditEventSafe } from "@/lib/ops/audit";
@@ -1022,15 +1023,13 @@ export async function listPublishedEventsWithOrgContext(
   //
   // 'draft' and 'cancelled' stay out. Matches getEventBySlugWithOrgContext, so
   // a listing and its detail page agree about what exists.
-  const { data: events, error: eventsErr } = await adminClient
-    .from("events")
-    .select("*")
-    .in("status", ["published", "completed"])
-    .order("starts_at", { ascending: true });
-
-  if (eventsErr || !events) {
-    return { success: false, error: eventsErr?.message ?? "Failed to load events" };
-  }
+  const events = await readList("events", () =>
+    adminClient
+      .from("events")
+      .select("*")
+      .in("status", ["published", "completed"])
+      .order("starts_at", { ascending: true })
+  );
 
   if (events.length === 0) return { success: true, data: [] };
 
@@ -1179,14 +1178,16 @@ export async function getEventBySlugWithOrgContext(
   // 'draft' and 'cancelled' stay hidden. getEventBySlug above deliberately
   // keeps the narrower published-only filter — the elections AGM notice logic
   // depends on that behaviour (lib/elections/service.ts:2296).
-  const { data: event, error } = await adminClient
-    .from("events")
-    .select("*")
-    .eq("slug", slug)
-    .in("status", ["published", "completed"])
-    .single();
+  const event = await readOne(`event ${slug}`, () =>
+    adminClient
+      .from("events")
+      .select("*")
+      .eq("slug", slug)
+      .in("status", ["published", "completed"])
+      .maybeSingle()
+  );
 
-  if (error || !event) return { success: false, error: "Event not found" };
+  if (!event) return { success: false, error: "Event not found" };
 
   // Spots remaining
   let spots_remaining: number | null = null;

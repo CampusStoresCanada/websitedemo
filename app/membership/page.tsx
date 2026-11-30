@@ -7,6 +7,7 @@ import RenewalTerms from "@/components/pricing/RenewalTerms";
 import { getSiteContent } from "@/lib/data";
 import { getBillingConfig, getRenewalConfig } from "@/lib/policy/engine";
 import { getMembersPageData } from "@/lib/homepage";
+import { ifReadable } from "@/lib/supabase/read";
 import { effectiveProrationDiscountPct } from "@/lib/policy/proration";
 
 export const revalidate = 60;
@@ -23,7 +24,8 @@ export default async function MembershipPage() {
     getSiteContent("home_value_props"),
     getBillingConfig(),
     getRenewalConfig(),
-    getMembersPageData(),
+    // Logos only: the page stands without them.
+    ifReadable(getMembersPageData(), { mapOrgs: [] }),
   ]);
 
   const discountPct = effectiveProrationDiscountPct(

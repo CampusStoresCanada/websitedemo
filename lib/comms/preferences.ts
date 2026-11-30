@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────────────────────
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import type { TemplateCategory } from "./types";
 
 export interface DeliveryPreferencesInfo {
@@ -20,18 +21,23 @@ export async function resolveDeliveryForPreferences(
 ): Promise<DeliveryPreferencesInfo | null> {
   const supabase = createAdminClient();
 
-  const { data: delivery } = await supabase
-    .from("message_deliveries")
-    .select("recipient_id, campaign_id")
-    .eq("id", deliveryId)
-    .single();
+  // Throw on a failed read: null here is a 404 on somebody's unsubscribe link.
+  const delivery = await readOne("email delivery", () =>
+    supabase
+      .from("message_deliveries")
+      .select("recipient_id, campaign_id")
+      .eq("id", deliveryId)
+      .maybeSingle()
+  );
   if (!delivery) return null;
 
-  const { data: recipient } = await supabase
-    .from("message_recipients")
-    .select("contact_email, display_name")
-    .eq("id", delivery.recipient_id)
-    .single();
+  const recipient = await readOne("email recipient", () =>
+    supabase
+      .from("message_recipients")
+      .select("contact_email, display_name")
+      .eq("id", delivery.recipient_id)
+      .maybeSingle()
+  );
   if (!recipient) return null;
 
   let originatingCategory: TemplateCategory | null = null;

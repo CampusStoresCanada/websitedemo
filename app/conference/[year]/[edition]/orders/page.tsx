@@ -5,6 +5,7 @@ import { getPublicConference } from "@/lib/actions/conference";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import { listConferenceOrdersForOrganization } from "@/lib/actions/conference-commerce";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList } from "@/lib/supabase/read";
 import { formatCents } from "@/lib/utils";
 import { Timestamp } from "@/components/ui/LocalDate";
 import { loginWithNext } from "@/lib/auth/login-redirect";
@@ -40,13 +41,15 @@ export default async function ConferenceOrdersPage({
 
   const conference = conferenceResult.data;
   const adminClient = createAdminClient();
-  const { data: userOrgs } = await adminClient
-    .from("user_organizations")
-    .select("organization_id, organizations(id, name)")
-    .eq("user_id", auth.ctx.userId)
-    .eq("status", "active");
+  const userOrgs = await readList("your organizations", () =>
+    adminClient
+      .from("user_organizations")
+      .select("organization_id, organizations(id, name)")
+      .eq("user_id", auth.ctx.userId)
+      .eq("status", "active")
+  );
 
-  const memberships = (userOrgs ?? []).map(
+  const memberships = userOrgs.map(
     (row) => (row as unknown as { organizations: OrganizationMembership }).organizations
   );
   if (memberships.length === 0) {

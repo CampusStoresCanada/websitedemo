@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { requireAuthenticated } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList } from "@/lib/supabase/read";
 import CancelRsvpButton from "@/components/events/CancelRsvpButton";
 import ShowMoreList from "@/components/ui/ShowMoreList";
 import { loginWithNext } from "@/lib/auth/login-redirect";
@@ -63,14 +64,16 @@ export default async function MyEventsPage() {
   const now = new Date().toISOString();
 
   // Events I'm hosting (created)
-  const { data: hostedEvents } = await adminClient
-    .from("events")
-    .select("id, title, slug, starts_at, ends_at, status, capacity, is_virtual, virtual_link, location")
-    .eq("created_by", userId)
-    .order("starts_at", { ascending: false }) as { data: any[] | null };
+  const hostedEvents: any[] = await readList("events you host", () =>
+    adminClient
+      .from("events")
+      .select("id, title, slug, starts_at, ends_at, status, capacity, is_virtual, virtual_link, location")
+      .eq("created_by", userId)
+      .order("starts_at", { ascending: false })
+  );
 
   // Count registrations per hosted event in one query
-  const hostedIds = (hostedEvents ?? []).map((e) => e.id);
+  const hostedIds = hostedEvents.map((e) => e.id);
   const registrantCountMap = new Map<string, number>();
   if (hostedIds.length > 0) {
     const { data: regCounts } = await adminClient
@@ -84,22 +87,24 @@ export default async function MyEventsPage() {
   }
 
   // Events I've RSVP'd to
-  const { data: myRegistrations } = await adminClient
-    .from("event_registrations")
-    .select("id, status, registered_at, event:events!inner(id, title, slug, starts_at, is_virtual, virtual_link, status, audience_mode)")
-    .eq("user_id", userId)
-    .in("status", ["registered", "waitlisted", "promoted"])
-    .order("registered_at", { ascending: false }) as { data: any[] | null };
+  const myRegistrations: any[] = await readList("your registrations", () =>
+    adminClient
+      .from("event_registrations")
+      .select("id, status, registered_at, event:events!inner(id, title, slug, starts_at, is_virtual, virtual_link, status, audience_mode)")
+      .eq("user_id", userId)
+      .in("status", ["registered", "waitlisted", "promoted"])
+      .order("registered_at", { ascending: false })
+  );
 
-  const upcomingRsvps = (myRegistrations ?? []).filter(
+  const upcomingRsvps = myRegistrations.filter(
     (r: any) => r.event?.starts_at >= now
   );
-  const pastRsvps = (myRegistrations ?? []).filter(
+  const pastRsvps = myRegistrations.filter(
     (r: any) => r.event?.starts_at < now
   );
 
-  const upcomingHosted = (hostedEvents ?? []).filter((e) => e.starts_at >= now);
-  const pastHosted     = (hostedEvents ?? []).filter((e) => e.starts_at < now);
+  const upcomingHosted = hostedEvents.filter((e) => e.starts_at >= now);
+  const pastHosted     = hostedEvents.filter((e) => e.starts_at < now);
 
   return (
     <main className="max-w-4xl mx-auto px-4 py-10 space-y-8">
@@ -189,7 +194,7 @@ export default async function MyEventsPage() {
       )}
 
       {/* Empty state — nothing at all */}
-      {(hostedEvents ?? []).length === 0 && (myRegistrations ?? []).length === 0 && (
+      {hostedEvents.length === 0 && myRegistrations.length === 0 && (
         <div className="rounded-xl border border-dashed border-gray-200 p-8 text-center">
           <p className="text-sm text-gray-500">
             No events yet.{" "}

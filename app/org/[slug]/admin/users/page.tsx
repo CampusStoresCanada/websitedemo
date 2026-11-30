@@ -1,6 +1,7 @@
 import { resolveOrgSlug } from "@/lib/org/resolve";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList } from "@/lib/supabase/read";
 import { lookupUserEmailsByIds } from "@/lib/supabase/user-lookup";
 import { OrgUserTable } from "@/components/org/admin/OrgUserTable";
 import { InviteUserDialog } from "@/components/org/admin/InviteUserDialog";
@@ -43,18 +44,14 @@ export default async function OrgUsersPage({ params }: OrgUsersPageProps) {
   // membership count. Two-step fetch + in-memory merge instead, matching
   // the pattern already used elsewhere for this same gap (e.g.
   // app/admin/people/page.tsx).
-  const { data: membershipsRaw, error } = await adminClient
-    .from("user_organizations")
-    .select("id, user_id, role, status, hidden")
-    .eq("organization_id", org.id)
-    .order("role", { ascending: true })
-    .order("status", { ascending: true });
-
-  if (error) {
-    console.error("[OrgUsersPage] Failed to fetch memberships:", error);
-  }
-
-  const memberships: MembershipRow[] = membershipsRaw ?? [];
+  const memberships: MembershipRow[] = await readList("organization users", () =>
+    adminClient
+      .from("user_organizations")
+      .select("id, user_id, role, status, hidden")
+      .eq("organization_id", org.id)
+      .order("role", { ascending: true })
+      .order("status", { ascending: true })
+  );
   const userIds = memberships.map((m) => m.user_id);
 
   const [{ data: profileRows }, emailMap] = await Promise.all([

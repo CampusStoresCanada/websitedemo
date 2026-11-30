@@ -8,6 +8,7 @@ import { getPartnersPageData, getMembersPageData } from "@/lib/homepage";
 import { getActiveConferenceInstance } from "@/lib/actions/conference-availability";
 import { getBillingConfig, getRenewalConfig } from "@/lib/policy/engine";
 import { effectiveProrationDiscountPct } from "@/lib/policy/proration";
+import { ifReadable } from "@/lib/supabase/read";
 
 export const metadata: Metadata = {
   title: "Partnership | Campus Stores Canada",
@@ -18,8 +19,9 @@ export const metadata: Metadata = {
 export default async function PartnershipPage() {
   const [{ mapOrgs: partnerOrgs }, { mapOrgs: memberOrgs }, activeConference, billing, renewal] =
     await Promise.all([
-      getPartnersPageData(),
-      getMembersPageData(),
+      // Logos only: the page stands without them.
+      ifReadable(getPartnersPageData(), { mapOrgs: [] }),
+      ifReadable(getMembersPageData(), { mapOrgs: [] }),
       getActiveConferenceInstance(),
       getBillingConfig(),
       getRenewalConfig(),

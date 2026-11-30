@@ -3,6 +3,7 @@ import { getViewerContext } from "@/lib/visibility/viewer";
 import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import { loadMemberMap } from "@/lib/conference/member-map";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import MemberMap from "@/components/conference/MemberMap";
@@ -34,12 +35,14 @@ export default async function ConferenceMapPage({
     viewer.viewerLevel === "super_admin" ||
     hasDraftPreviewAccess(viewer.viewerOrgIds);
 
-  const { data: conference } = await createAdminClient()
-    .from("conference_instances")
-    .select("id, name, year, edition_code, status")
-    .eq("year", parseInt(year, 10))
-    .eq("edition_code", edition)
-    .maybeSingle();
+  const conference = await readOne(`conference ${year}/${edition}`, () =>
+    createAdminClient()
+      .from("conference_instances")
+      .select("id, name, year, edition_code, status")
+      .eq("year", parseInt(year, 10))
+      .eq("edition_code", edition)
+      .maybeSingle()
+  );
 
   const isPublicStatus =
     !!conference &&

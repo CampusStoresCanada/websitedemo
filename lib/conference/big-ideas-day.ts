@@ -1,3 +1,4 @@
+import { readOne } from "@/lib/supabase/read";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { parseOrgCategories } from "@/lib/publication/categories";
 
@@ -112,12 +113,14 @@ export type BigIdeasDay = {
 };
 
 export async function loadBigIdeasDay(db: Db, conferenceId: string): Promise<BigIdeasDay | null> {
-  const { data: session } = await db
-    .from("conference_entities")
-    .select("id, name, attributes")
-    .eq("conference_id", conferenceId)
-    .eq("name", SESSION_NAME)
-    .maybeSingle();
+  const session = await readOne("Big Ideas Day", () =>
+    db
+      .from("conference_entities")
+      .select("id, name, attributes")
+      .eq("conference_id", conferenceId)
+      .eq("name", SESSION_NAME)
+      .maybeSingle()
+  );
   if (!session) return null;
 
   const attrs = (session.attributes as Record<string, unknown> | null) ?? {};

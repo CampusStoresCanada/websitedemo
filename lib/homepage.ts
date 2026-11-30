@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { applyFieldMask, loadVisibilityConfig } from "@/lib/visibility/engine";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ifReadable, readList } from "@/lib/supabase/read";
 import { getExhibitorStatusByOrg, type ExhibitorStatus } from "@/lib/conference/exhibitor-status";
 import type { TierIcon } from "@/lib/sponsorship/types";
 import { PUBLIC_LISTABLE_ORG_STATUSES } from "@/lib/membership/status";
@@ -505,28 +506,28 @@ async function createSpotlightStory(
 
 async function fetchMapOrgsWithBenchmarking(
   typeFilter?: "Member" | "Vendor Partner"
-): Promise<{ orgRecords: HomeOrgRecord[]; benchByOrg: Map<string, BenchmarkingSlice> } | null> {
-  let orgQuery = supabase
-    .from("organizations")
-    .select(
-      "id, slug, name, type, membership_status, city, province, latitude, longitude, logo_url, logo_horizontal_url, website, primary_category, organization_type, fte, company_description, highlight_product_name, catalogue_url, certifications, is_cancoll_member, procurement_info"
-    )
-    .in("membership_status", PUBLIC_LISTABLE_ORG_STATUSES)
-    .is("archived_at", null)
-    .eq("is_test", false)
-    .order("name", { ascending: true });
+): Promise<{ orgRecords: HomeOrgRecord[]; benchByOrg: Map<string, BenchmarkingSlice> }> {
+  const readOrgs = () => {
+    const orgQuery = supabase
+      .from("organizations")
+      .select(
+        "id, slug, name, type, membership_status, city, province, latitude, longitude, logo_url, logo_horizontal_url, website, primary_category, organization_type, fte, company_description, highlight_product_name, catalogue_url, certifications, is_cancoll_member, procurement_info"
+      )
+      .in("membership_status", PUBLIC_LISTABLE_ORG_STATUSES)
+      .is("archived_at", null)
+      .eq("is_test", false)
+      .order("name", { ascending: true });
 
-  if (typeFilter) {
-    orgQuery = orgQuery.eq("type", typeFilter);
-  }
+    return typeFilter ? orgQuery.eq("type", typeFilter) : orgQuery;
+  };
 
   // Read benchmarking with the service role, not the anon singleton. anon can no
   // longer SELECT this table — that is deliberate, because the row also carries
   // sales and margin figures stores gave us in confidence. The column list below
   // is the operational slice only (POS, footprint, services); the financials are
   // never selected here, so the directory keeps working without reopening the leak.
-  const [orgResult, benchResult] = await Promise.all([
-    orgQuery,
+  const [orgRows, benchResult] = await Promise.all([
+    readList("directory organizations", readOrgs),
     createAdminClient()
       // ⛔ Never a test store in a public figure.
       .from("benchmarking")
@@ -534,11 +535,6 @@ async function fetchMapOrgsWithBenchmarking(
       .not("organizations.is_test", "is", true)
       .order("fiscal_year", { ascending: false }),
   ]);
-
-  if (orgResult.error) {
-    console.error("org query failed:", orgResult.error);
-    return null;
-  }
 
   // Not fatal — the directory still renders without the operational slice. But it
   // must never fail silently again: an unchecked error here blanked POS system and
@@ -610,7 +606,7 @@ async function fetchMapOrgsWithBenchmarking(
   } catch {
     maySeeCancoll = false;
   }
-  const orgRecords = (orgResult.data ?? [])
+  const orgRecords = orgRows
     .map((row) => normalizeMapOrg(row as Record<string, unknown>))
     .map((o) =>
       maySeeCancoll
@@ -695,12 +691,16 @@ export interface DirectoryPageData {
   mapOrgs: HomeMapOrg[];
 }
 
+/*
+  Both throw when the organizations could not be read: a directory with nobody
+  in it is a statement about the network. Pages where the list is decoration
+  catch it and show the page without (membership, partnership, home).
+*/
 export async function getMembersPageData(): Promise<DirectoryPageData> {
   const [result, sponsorByOrg] = await Promise.all([
     fetchMapOrgsWithBenchmarking("Member"),
     fetchSponsorTierByOrg(),
   ]);
-  if (!result) return { mapOrgs: [] };
   return { mapOrgs: mergeOrgsWithBenchmarking(result.orgRecords, result.benchByOrg, sponsorByOrg) };
 }
 
@@ -710,7 +710,6 @@ export async function getPartnersPageData(): Promise<DirectoryPageData> {
     fetchSponsorTierByOrg(),
     getExhibitorStatusByOrg(),
   ]);
-  if (!result) return { mapOrgs: [] };
   return {
     mapOrgs: mergeOrgsWithBenchmarking(result.orgRecords, result.benchByOrg, sponsorByOrg, exhibitorByOrg),
   };
@@ -735,7 +734,7 @@ const EMPTY_DATA: HomePageData = {
 export async function getHomePageData(viewerIsAdmin = false): Promise<HomePageData> {
   void viewerIsAdmin;
   // 1. Fetch active orgs + latest benchmarking
-  const result = await fetchMapOrgsWithBenchmarking();
+  const result = await ifReadable(fetchMapOrgsWithBenchmarking(), null);
   if (!result) return EMPTY_DATA;
 
   const { orgRecords, benchByOrg } = result;

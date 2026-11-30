@@ -2,6 +2,7 @@
 
 import { requireAuthenticated } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ifReadable } from "@/lib/supabase/read";
 import { PUBLIC_LISTABLE_ORG_STATUSES, ORG_ACCESS_ACTIVE_STATUSES } from "@/lib/membership/status";
 import { getOrgPageViewerContext } from "@/lib/visibility/viewer";
 import { getOrganizationForViewer } from "@/lib/visibility/data";
@@ -33,7 +34,9 @@ export async function exportOrgContacts(slug: string): Promise<{
   if (!auth.ok) return { error: "Not authenticated" };
 
   const { effectiveViewer } = await getOrgPageViewerContext(slug);
-  const { organization, contacts } = await getOrganizationForViewer(slug, effectiveViewer);
+  const profile = await ifReadable(getOrganizationForViewer(slug, effectiveViewer), null);
+  if (!profile) return { error: "The contacts could not be read just now. Please try again." };
+  const { organization, contacts } = profile;
 
   if (!organization) return { error: "Organization not found" };
 

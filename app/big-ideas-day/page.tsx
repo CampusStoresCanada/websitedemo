@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import { getOptionalAuthContext, isGlobalAdmin } from "@/lib/auth/guards";
 import { SALES_OPEN_STATUSES } from "@/lib/constants/conference";
 import { listConferenceOffers } from "@/lib/actions/conference-entities";
@@ -54,13 +55,15 @@ export default async function BigIdeasDayPage({
 
   // Same resolution /conference-in-a-box and /org/[slug] use — one answer to
   // "which conference is selling right now".
-  const { data: conference } = await db
-    .from("conference_instances")
-    .select("id, year, edition_code, name, end_date, status")
-    .in("status", SALES_OPEN_STATUSES as unknown as string[])
-    .order("start_date", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+  const conference = await readOne("the conference on sale", () =>
+    db
+      .from("conference_instances")
+      .select("id, year, edition_code, name, end_date, status")
+      .in("status", SALES_OPEN_STATUSES as unknown as string[])
+      .order("start_date", { ascending: true })
+      .limit(1)
+      .maybeSingle()
+  );
   if (!conference) notFound();
 
   // Which day, which rooms, when presentations run: one reader, shared with

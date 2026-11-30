@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAuthenticated, isConferenceDeskStaff } from "@/lib/auth/guards";
 import { getPublicConference } from "@/lib/actions/conference";
+import { ifReadable } from "@/lib/supabase/read";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import { loginWithNext } from "@/lib/auth/login-redirect";
 
@@ -35,8 +36,8 @@ export default async function ConferenceCheckoutCancelPage({
   }
   if (!auth.ok) redirect(loginWithNext(`/conference/${year}/${edition}/checkout/cancel`, query));
 
-  const conferenceResult = await getPublicConference(parseInt(year, 10), edition);
-  const conferenceName = conferenceResult.success && conferenceResult.data
+  const conferenceResult = await ifReadable(getPublicConference(parseInt(year, 10), edition), null);
+  const conferenceName = conferenceResult?.success && conferenceResult.data
     ? conferenceResult.data.name
     : "Conference";
 
@@ -44,7 +45,7 @@ export default async function ConferenceCheckoutCancelPage({
 
   return (
     <main className="max-w-3xl mx-auto py-12 px-4 text-center">
-      {conferenceResult.isDraftPreview && conferenceResult.data && (
+      {conferenceResult?.isDraftPreview && conferenceResult.data && (
         <div className="mb-4 text-left">
           <DraftPreviewBanner status={conferenceResult.data.status} />
         </div>

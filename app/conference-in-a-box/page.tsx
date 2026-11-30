@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import { getOptionalAuthContext, isGlobalAdmin } from "@/lib/auth/guards";
 import { SALES_OPEN_STATUSES } from "@/lib/constants/conference";
 import { formatCents } from "@/lib/utils";
@@ -62,22 +63,26 @@ export default async function ConferenceInABoxPage({
   // Which conference is selling right now — the same resolution app/org/[slug]
   // uses as its fallback for exactly this product, so there is one answer to
   // "what is on sale" rather than a second one living here.
-  const { data: conference } = await db
-    .from("conference_instances")
-    .select("id, year, edition_code, end_date, status")
-    .in("status", SALES_OPEN_STATUSES as unknown as string[])
-    .order("start_date", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+  const conference = await readOne("the conference on sale", () =>
+    db
+      .from("conference_instances")
+      .select("id, year, edition_code, end_date, status")
+      .in("status", SALES_OPEN_STATUSES as unknown as string[])
+      .order("start_date", { ascending: true })
+      .limit(1)
+      .maybeSingle()
+  );
 
   if (!conference) notFound();
 
-  const { data: offer } = await db
-    .from("conference_entities")
-    .select("id, name, price_cents, is_for_sale, attributes")
-    .eq("conference_id", conference.id)
-    .eq("name", OFFER_NAME)
-    .maybeSingle();
+  const offer = await readOne(OFFER_NAME, () =>
+    db
+      .from("conference_entities")
+      .select("id, name, price_cents, is_for_sale, attributes")
+      .eq("conference_id", conference.id)
+      .eq("name", OFFER_NAME)
+      .maybeSingle()
+  );
 
   if (!offer || !offer.is_for_sale) notFound();
 

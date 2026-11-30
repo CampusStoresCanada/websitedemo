@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { getViewerContext } from "@/lib/visibility/viewer";
 import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
@@ -42,12 +43,14 @@ export default async function AttendPage({
     hasDraftPreviewAccess(viewer.viewerOrgIds);
   const db = createAdminClient();
 
-  const { data: conference } = await db
-    .from("conference_instances")
-    .select("id, name, year, edition_code, status, start_date, end_date, location_venue, location_city, location_province")
-    .eq("year", parseInt(year, 10))
-    .eq("edition_code", edition)
-    .maybeSingle();
+  const conference = await readOne(`conference ${year}/${edition}`, () =>
+    db
+      .from("conference_instances")
+      .select("id, name, year, edition_code, status, start_date, end_date, location_venue, location_city, location_province")
+      .eq("year", parseInt(year, 10))
+      .eq("edition_code", edition)
+      .maybeSingle()
+  );
 
   const isPublicStatus =
     !!conference && VISIBLE_CONFERENCE_STATUSES.includes(conference.status as (typeof VISIBLE_CONFERENCE_STATUSES)[number]);

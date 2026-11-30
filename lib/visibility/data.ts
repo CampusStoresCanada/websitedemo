@@ -2,13 +2,58 @@ import { unstable_cache } from "next/cache";
 import { isProspectOrgType } from "@/lib/constants/org-types";
 import {
   getOrganizationProfile,
+  type OrganizationProfile,
 } from "@/lib/data";
 
+/**
+ * Carries an incomplete profile past the cache, which stores what a function
+ * returns and never what it throws. `#profile` keeps it out of the log: Next
+ * prints this error when a background refresh hits it, and a profile holds
+ * contacts.
+ */
+class IncompleteProfile extends Error {
+  #profile: OrganizationProfile;
+  constructor(profile: OrganizationProfile) {
+    super("Organization profile read without its benchmarking");
+    this.#profile = profile;
+  }
+  get profile() {
+    return this.#profile;
+  }
+}
+
 const getCachedOrgProfile = unstable_cache(
-  (slug: string) => getOrganizationProfile(slug),
+  async (slug: string) => {
+    const profile = await getOrganizationProfile(slug);
+    if (profile.incomplete) throw new IncompleteProfile(profile);
+    return profile;
+  },
   ["org-profile"],
   { revalidate: 60, tags: ["org-profile"] }
 );
+
+/**
+ * The cached profile, except that a cached "no such organization" is never the
+ * last word: it is asked again live before any page calls it a 404.
+ *
+ * ⛔ The cache has no expiry, only a refresh. Past 60 seconds it hands the old
+ * answer to the next visitor and refreshes behind them, so a stored miss greets
+ * one person however much later they come: a partner whose page was looked up
+ * the day before it existed would be sent to a 404. Measured 2026-11-30.
+ *
+ * A miss still has to be STORED, or an archived organization's old page would
+ * outlive it: a refresh that throws leaves the previous answer in place.
+ */
+async function loadOrgProfile(slug: string): Promise<OrganizationProfile> {
+  try {
+    const cached = await getCachedOrgProfile(slug);
+    if (cached.organization) return cached;
+  } catch (error) {
+    if (error instanceof IncompleteProfile) return error.profile;
+    throw error;
+  }
+  return getOrganizationProfile(slug);
+}
 import type {
   Organization,
   Contact,
@@ -96,7 +141,7 @@ export async function getOrganizationForViewer(
   /** Which filed year to show, from ?fy= on the profile. Newest if absent. */
   requestedYear?: number | null,
 ): Promise<VisibleOrganizationProfile> {
-  const raw = await getCachedOrgProfile(slug);
+  const raw = await loadOrgProfile(slug);
 
   if (!raw.organization) {
     return {

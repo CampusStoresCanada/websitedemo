@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import { resolveOrgSlug } from "@/lib/org/resolve";
 import { requireOrgAdminOrSuperAdmin } from "@/lib/auth/guards";
 import { answerOrgTask } from "@/lib/actions/conference-tasks";
@@ -40,11 +41,13 @@ export default async function OrgListingProofPage({
   if (!auth.ok) notFound();
 
   const db = createAdminClient();
-  const { data: conference } = await db
-    .from("conference_instances")
-    .select("id, name")
-    .eq("id", conferenceId)
-    .maybeSingle();
+  const conference = await readOne("conference", () =>
+    db
+      .from("conference_instances")
+      .select("id, name")
+      .eq("id", conferenceId)
+      .maybeSingle()
+  );
   if (!conference) notFound();
 
   const publication = orgListingProof(conferenceId, orgId, `${org.name} — ${conference.name}`);

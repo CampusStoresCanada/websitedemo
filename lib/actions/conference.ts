@@ -2,6 +2,7 @@
 
 import { isGlobalAdmin, isSuperAdmin, requireAdmin, requireAuthenticated, requireConferenceDeskAccess } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 import { logAuditEventSafe, type AuditActorType } from "@/lib/ops/audit";
 import {
   CONFERENCE_STATUS_TRANSITIONS,
@@ -91,19 +92,23 @@ export async function getPublicConference(
     isGlobalAdmin(auth.ctx.globalRole) || hasDraftPreviewAccess(auth.ctx.activeOrgIds);
 
   const adminClient = createAdminClient();
-  let query = adminClient
-    .from("conference_instances")
-    .select("*")
-    .eq("year", year)
-    .eq("edition_code", edition);
+  // Throws when the read itself fails: every page here answers `success: false`
+  // with "Conference not found", which a slow database has not established.
+  const data = await readOne(`conference ${year}/${edition}`, () => {
+    let query = adminClient
+      .from("conference_instances")
+      .select("*")
+      .eq("year", year)
+      .eq("edition_code", edition);
 
-  if (!canPreviewUnpublished) {
-    query = query.in("status", VISIBLE_CONFERENCE_STATUSES);
-  }
+    if (!canPreviewUnpublished) {
+      query = query.in("status", VISIBLE_CONFERENCE_STATUSES);
+    }
 
-  const { data, error } = await query.single();
+    return query.maybeSingle();
+  });
 
-  if (error) return { success: false, error: error.message };
+  if (!data) return { success: false, error: "Conference not found" };
   const conference = data as unknown as ConferenceWithRelations;
   const isDraftPreview =
     canPreviewUnpublished &&

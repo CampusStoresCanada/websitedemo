@@ -5,6 +5,7 @@ import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { getFloorPlanForVisitor } from "@/lib/actions/conference-entities";
 import { getConferenceMembershipGateInfo } from "@/lib/actions/conference-commerce";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList, readOne } from "@/lib/supabase/read";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import FloorPlanViewer from "./floor-plan-viewer";
 
@@ -36,12 +37,14 @@ export default async function ConferenceFloorPlanPage({
     hasDraftPreviewAccess(viewer.viewerOrgIds);
 
   const db = createAdminClient();
-  const { data: conference } = await db
-    .from("conference_instances")
-    .select("id, name, year, edition_code, status")
-    .eq("year", parseInt(year, 10))
-    .eq("edition_code", edition)
-    .maybeSingle();
+  const conference = await readOne(`conference ${year}/${edition}`, () =>
+    db
+      .from("conference_instances")
+      .select("id, name, year, edition_code, status")
+      .eq("year", parseInt(year, 10))
+      .eq("edition_code", edition)
+      .maybeSingle()
+  );
 
   const isPublicStatus =
     !!conference && VISIBLE_CONFERENCE_STATUSES.includes(conference.status as (typeof VISIBLE_CONFERENCE_STATUSES)[number]);
@@ -55,14 +58,17 @@ export default async function ConferenceFloorPlanPage({
   }
   const isDraftPreview = canPreviewUnpublished && !isPublicStatus;
 
-  const { data: userOrgs } = viewer.userId
-    ? await db
-        .from("user_organizations")
-        .select("organization_id, organizations(id, name)")
-        .eq("user_id", viewer.userId)
-        .eq("status", "active")
-    : { data: null };
-  const memberships = (userOrgs ?? []).map(
+  const viewerUserId = viewer.userId;
+  const userOrgs = viewerUserId
+    ? await readList("your organizations", () =>
+        db
+          .from("user_organizations")
+          .select("organization_id, organizations(id, name)")
+          .eq("user_id", viewerUserId)
+          .eq("status", "active")
+      )
+    : [];
+  const memberships = userOrgs.map(
     r => (r as unknown as { organizations: OrgMembership }).organizations
   );
   const selectedOrg = memberships.find(o => o.id === query.org) ?? memberships[0] ?? null;

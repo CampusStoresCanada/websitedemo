@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAuthenticated, isGlobalAdmin, canManageOrganization } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList, readOne } from "@/lib/supabase/read";
 import { getOrganizations } from "@/lib/data";
 import { getRenewalConfig } from "@/lib/policy/engine";
 import { RenewalStatusCard } from "@/components/renewal/RenewalStatusCard";
@@ -37,8 +38,10 @@ export default async function OrgBillingPage({
   if (isAdmin) {
     orgOptions = (await getOrganizations()).map((o) => ({ id: o.id, name: o.name }));
   } else if (auth.ctx.orgAdminOrgIds.length > 0) {
-    const { data } = await db.from("organizations").select("id, name").in("id", auth.ctx.orgAdminOrgIds);
-    orgOptions = data ?? [];
+    const orgAdminOrgIds = auth.ctx.orgAdminOrgIds;
+    orgOptions = await readList("your organizations", () =>
+      db.from("organizations").select("id, name").in("id", orgAdminOrgIds)
+    );
   } else {
     orgOptions = [];
   }
@@ -73,11 +76,13 @@ export default async function OrgBillingPage({
     redirect("/org/billing");
   }
 
-  const { data: org } = await db
-    .from("organizations")
-    .select("id, name, slug, membership_status, membership_expires_at, grace_period_started_at")
-    .eq("id", selectedOrg.id)
-    .single();
+  const org = await readOne("organization billing", () =>
+    db
+      .from("organizations")
+      .select("id, name, slug, membership_status, membership_expires_at, grace_period_started_at")
+      .eq("id", selectedOrg.id)
+      .maybeSingle()
+  );
 
   if (!org) redirect("/org/billing");
 
@@ -86,23 +91,28 @@ export default async function OrgBillingPage({
   // The invoice an "invoice ready" email linked to, when it belongs to this
   // org; otherwise the latest one.
   const invoiceColumns = "id, type, status, total_cents, due_date";
-  const { data: linkedInvoice } = query.invoice
-    ? await db
-        .from("invoices")
-        .select(invoiceColumns)
-        .eq("id", query.invoice)
-        .eq("organization_id", org.id)
-        .maybeSingle()
-    : { data: null };
-  const { data: latestInvoice } = linkedInvoice
-    ? { data: null }
-    : await db
-        .from("invoices")
-        .select(invoiceColumns)
-        .eq("organization_id", org.id)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+  const linkedInvoiceId = query.invoice;
+  const linkedInvoice = linkedInvoiceId
+    ? await readOne("invoice", () =>
+        db
+          .from("invoices")
+          .select(invoiceColumns)
+          .eq("id", linkedInvoiceId)
+          .eq("organization_id", org.id)
+          .maybeSingle()
+      )
+    : null;
+  const latestInvoice = linkedInvoice
+    ? null
+    : await readOne("latest invoice", () =>
+        db
+          .from("invoices")
+          .select(invoiceColumns)
+          .eq("organization_id", org.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      );
   const invoiceRow = linkedInvoice ?? latestInvoice;
 
   const renewalInvoice = invoiceRow

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readOne } from "@/lib/supabase/read";
 
 export const metadata = { title: "Payment received" };
 
@@ -19,11 +20,13 @@ export default async function ExhibitSuccessPage({
   if (!sessionId) notFound();
 
   const db = createAdminClient();
-  const { data: payment } = await db
-    .from("prospective_booth_payments")
-    .select("id, company_name, email, amount_cents, booth:conference_entities!prospective_booth_payments_booth_entity_id_fkey(name, kind)")
-    .eq("stripe_checkout_session_id", sessionId)
-    .maybeSingle();
+  const payment = await readOne("booth payment", () =>
+    db
+      .from("prospective_booth_payments")
+      .select("id, company_name, email, amount_cents, booth:conference_entities!prospective_booth_payments_booth_entity_id_fkey(name, kind)")
+      .eq("stripe_checkout_session_id", sessionId)
+      .maybeSingle()
+  );
 
   if (!payment) notFound();
 

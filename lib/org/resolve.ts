@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { readOne } from "@/lib/supabase/read";
 
 export interface ResolvedOrg {
   id: string;
@@ -11,21 +12,24 @@ export interface ResolvedOrg {
  * Resolve an organization slug to its core identifiers.
  *
  * Uses the server Supabase client (cookie-based auth) so RLS is respected.
- * Returns null if the slug does not match any non-archived organization.
+ * Returns null if the slug does not match any non-archived organization, and
+ * throws if the read failed, so a slow database is never a 404.
  */
 export async function resolveOrgSlug(
   slug: string
 ): Promise<ResolvedOrg | null> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("organizations")
-    .select("id, name, slug, membership_status")
-    .eq("slug", slug)
-    .is("archived_at", null)
-    .single();
+  const data = await readOne(`organization ${slug}`, () =>
+    supabase
+      .from("organizations")
+      .select("id, name, slug, membership_status")
+      .eq("slug", slug)
+      .is("archived_at", null)
+      .maybeSingle()
+  );
 
-  if (error || !data) {
+  if (!data) {
     return null;
   }
 

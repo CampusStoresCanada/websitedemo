@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ifReadable, readOne } from "@/lib/supabase/read";
 import { listDirectoryContacts } from "@/lib/contacts/directory";
 import { headers } from "next/headers";
 import { parseOrgCategories } from "@/lib/publication/categories";
@@ -37,14 +38,16 @@ type ExhibitorCard = {
 
 async function loadByCode(code: string) {
   const db = createAdminClient();
-  const { data: org } = await db
-    .from("organizations")
-    .select(
-      "id, name, slug, logo_url, company_description, primary_category, highlight_product_name, highlight_product_description, catalogue_url",
-    )
-    .eq("public_code", code.toUpperCase())
-    .is("archived_at", null)
-    .maybeSingle();
+  const org = await readOne(`printed code ${code}`, () =>
+    db
+      .from("organizations")
+      .select(
+        "id, name, slug, logo_url, company_description, primary_category, highlight_product_name, highlight_product_description, catalogue_url",
+      )
+      .eq("public_code", code.toUpperCase())
+      .is("archived_at", null)
+      .maybeSingle(),
+  );
   if (!org) return null;
 
   const o = org as unknown as ExhibitorCard;
@@ -101,7 +104,10 @@ export async function generateMetadata({
   params: Promise<{ code: string }>;
 }): Promise<Metadata> {
   const { code } = await params;
-  const found = await loadByCode(code);
+  // The page reads this for itself and answers for a failure; the title must
+  // not fail the page on its own.
+  const found = await ifReadable(loadByCode(code), undefined);
+  if (found === undefined) return { title: "Campus Stores Canada" };
   return found
     ? {
         title: found.org.name,

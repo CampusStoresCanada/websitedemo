@@ -10,6 +10,7 @@ import {
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import AdminOrgSwitcher from "@/components/conference/AdminOrgSwitcher";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList } from "@/lib/supabase/read";
 import { getOrganizations } from "@/lib/data";
 import OffersClient from "./offers-client";
 import { loginWithNext } from "@/lib/auth/login-redirect";
@@ -57,13 +58,15 @@ export default async function ConferenceOffersPage({
   // Global admins can shop on behalf of ANY org, not just ones they belong to —
   // the commerce actions already permit this (isGlobalAdmin bypass), this is
   // the UI to reach it, e.g. for manually seeding a real registration to test.
-  const { data: userOrgs } = await db
-    .from("user_organizations")
-    .select("organization_id, organizations(id, name, type)")
-    .eq("user_id", auth.ctx.userId)
-    .eq("status", "active");
+  const userOrgs = await readList("your organizations", () =>
+    db
+      .from("user_organizations")
+      .select("organization_id, organizations(id, name, type)")
+      .eq("user_id", auth.ctx.userId)
+      .eq("status", "active")
+  );
 
-  const memberships = (userOrgs ?? []).map(
+  const memberships = userOrgs.map(
     (row) => (row as unknown as { organizations: OrganizationMembership }).organizations
   );
 

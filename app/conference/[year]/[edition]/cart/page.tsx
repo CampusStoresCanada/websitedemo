@@ -8,6 +8,7 @@ import { getConferenceCart } from "@/lib/actions/conference-commerce";
 import { listEntitySeatsForOrg } from "@/lib/actions/conference-entity-commerce";
 import { getContactsForOrganization, getOrganizations } from "@/lib/data";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readList } from "@/lib/supabase/read";
 import CartClient from "./cart-client";
 import { loginWithNext } from "@/lib/auth/login-redirect";
 
@@ -50,13 +51,15 @@ export default async function ConferenceCartPage({
   const isOps = await isConferenceDeskStaff(auth.ctx, conference.id);
   const canShopForAnyOrg = isOps;
 
-  const { data: userOrgs } = await adminClient
-    .from("user_organizations")
-    .select("organization_id, organizations(id, name, slug)")
-    .eq("user_id", auth.ctx.userId)
-    .eq("status", "active");
+  const userOrgs = await readList("your organizations", () =>
+    adminClient
+      .from("user_organizations")
+      .select("organization_id, organizations(id, name, slug)")
+      .eq("user_id", auth.ctx.userId)
+      .eq("status", "active")
+  );
 
-  const memberships = (userOrgs ?? []).map(
+  const memberships = userOrgs.map(
     (row) => (row as unknown as { organizations: OrganizationMembership }).organizations
   );
 
