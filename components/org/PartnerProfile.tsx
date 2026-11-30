@@ -84,6 +84,10 @@ function groupCategories(flat: string[]): Array<{ parent: string; subs: string[]
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** An empty field in edit mode: a dashed box, so there is something to click. */
+const EMPTY_SLOT_CLASS =
+  "text-gray-400 italic leading-relaxed cursor-pointer border border-dashed border-gray-300 rounded-lg px-3 py-2 hover:border-gray-500 hover:text-gray-600 transition-colors";
+
 interface SponsorTierInfo {
   name: string; slug: string; color: string; icon: TierIcon | null;
 }
@@ -924,7 +928,7 @@ export default function PartnerProfile({
                 className={
                   organization.company_description
                     ? "text-gray-600 leading-relaxed"
-                    : "text-gray-400 italic leading-relaxed cursor-pointer border border-dashed border-gray-300 rounded-lg px-3 py-2 hover:border-gray-500 hover:text-gray-600 transition-colors"
+                    : EMPTY_SLOT_CLASS
                 }
                 data-flaggable
                 data-field="organizations.company_description"
@@ -1034,36 +1038,49 @@ export default function PartnerProfile({
             </div>
           )}
 
-          {/* Featured Product */}
-          {highlightProductName && (
+          {/* Featured Product
+              Shows for an editor even when empty, name and description both:
+              same shape as Description above, and for the same reason (the
+              Toolkit can only edit an anchor that is in the DOM). */}
+          {(highlightProductName || (editMode && canEditThisOrg)) && (
             <div className="mb-10" data-onboarding="profile_featured_product">
               <h3 className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-3">
                 Featured Product
               </h3>
               <p
-                className="text-base font-semibold mb-1"
-                style={{ color: primaryColor }}
+                className={
+                  highlightProductName
+                    ? "text-base font-semibold mb-1"
+                    : `${EMPTY_SLOT_CLASS} mb-2`
+                }
+                style={highlightProductName ? { color: primaryColor } : undefined}
                 data-flaggable
                 data-field="organizations.highlight_product_name"
                 data-entity-id={organization.id}
+                data-raw-value={highlightProductName ? undefined : ""}
               >
-                {highlightProductName}
+                {highlightProductName || "Add a featured product"}
               </p>
-              {highlightProductDescription && (
+              {(highlightProductDescription || (editMode && canEditThisOrg)) && (
                 <p
-                  className="text-gray-600 leading-relaxed"
+                  className={
+                    highlightProductDescription
+                      ? "text-gray-600 leading-relaxed"
+                      : EMPTY_SLOT_CLASS
+                  }
                   data-flaggable
                   data-field="organizations.highlight_product_description"
                   data-entity-id={organization.id}
+                  data-raw-value={highlightProductDescription ? undefined : ""}
                 >
-                  {highlightProductDescription}
+                  {highlightProductDescription || "Add a line about your featured product"}
                 </p>
               )}
             </div>
           )}
 
-          {/* Current Offer */}
-          {highlightTheDeal && (
+          {/* Current Offer: shows for an editor even when empty, as above. */}
+          {(highlightTheDeal || (editMode && canEditThisOrg)) && (
             <div
               className="mb-10 px-5 py-4 rounded-xl border"
               style={{ borderColor: primaryColor + "40", backgroundColor: primaryColor + "0D" }}
@@ -1072,12 +1089,17 @@ export default function PartnerProfile({
                 Current Offer
               </p>
               <p
-                className="text-gray-700 text-sm leading-relaxed"
+                className={
+                  highlightTheDeal
+                    ? "text-gray-700 text-sm leading-relaxed"
+                    : `${EMPTY_SLOT_CLASS} text-sm`
+                }
                 data-flaggable
                 data-field="organizations.highlight_the_deal"
                 data-entity-id={organization.id}
+                data-raw-value={highlightTheDeal ? undefined : ""}
               >
-                {highlightTheDeal}
+                {highlightTheDeal || "Add a current offer"}
               </p>
             </div>
           )}
