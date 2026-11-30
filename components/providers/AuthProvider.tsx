@@ -24,6 +24,7 @@ import type { MembershipProgramDef } from "@/lib/policy/types";
 import type { PresentationLevel } from "@/lib/presentation/mode";
 import { loginWithNext } from "@/lib/auth/login-redirect";
 import { inForceOrgLinkFilter } from "@/lib/auth/org-link";
+import { createIdleActivity } from "@/lib/auth/idle-activity";
 
 // Client-safe fallback matching lib/policy/engine.ts's server-only
 // defaultMembershipPrograms() — only used if this provider somehow mounts
@@ -281,7 +282,11 @@ export function AuthProvider({
     initialAuth?.programs ?? FALLBACK_PROGRAMS,
   );
   const consecutivePermissionFailuresRef = useRef(0);
-  const lastActivityAtRef = useRef<number>(0);
+  const [idleActivity] = useState(() =>
+    createIdleActivity(() =>
+      typeof window === "undefined" ? null : window.localStorage,
+    ),
+  );
   const idleTimeoutTriggeredRef = useRef(false);
   const ensuredCircleSessionForUserRef = useRef<string | null>(null);
   const finalizedConferenceAssignmentsForUserRef = useRef<string | null>(null);
@@ -380,11 +385,11 @@ export function AuthProvider({
   );
 
   const keepSessionAlive = useCallback(() => {
-    lastActivityAtRef.current = Date.now();
+    idleActivity.touch(Date.now());
     idleTimeoutTriggeredRef.current = false;
     setIdleWarningVisible(false);
     setIdleSecondsRemaining(0);
-  }, []);
+  }, [idleActivity]);
 
   const finishBootstrap = useCallback(() => {
     if (bootstrapResolvedRef.current) return;
@@ -987,7 +992,7 @@ export function AuthProvider({
     const warningMs = globalRole === "admin" ? 0 : STANDARD_IDLE_WARNING_MS;
 
     idleTimeoutTriggeredRef.current = false;
-    lastActivityAtRef.current = Date.now();
+    idleActivity.touch(Date.now());
 
     const onActivity = () => {
       keepSessionAlive();
@@ -1016,7 +1021,8 @@ export function AuthProvider({
     const intervalId = window.setInterval(() => {
       if (idleTimeoutTriggeredRef.current) return;
 
-      const remainingMs = timeoutMs - (Date.now() - lastActivityAtRef.current);
+      const now = Date.now();
+      const remainingMs = timeoutMs - (now - idleActivity.lastActiveAt(now));
       if (remainingMs <= 0) {
         idleTimeoutTriggeredRef.current = true;
         setIdleWarningVisible(false);
@@ -1060,7 +1066,7 @@ export function AuthProvider({
       );
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [user?.id, globalRole, signOut, keepSessionAlive]);
+  }, [user?.id, globalRole, signOut, keepSessionAlive, idleActivity]);
 
   const refreshPermissions = useCallback(async () => {
     if (!user) return;
