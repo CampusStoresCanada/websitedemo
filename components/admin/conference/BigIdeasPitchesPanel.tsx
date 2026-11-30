@@ -2,7 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { placeTopic, type StaffTopic, type StaffTopicBoard } from "@/lib/actions/conference-topics";
+import {
+  placeTopic,
+  refundPresentationDeposit,
+  type StaffTopic,
+  type StaffTopicBoard,
+} from "@/lib/actions/conference-topics";
+import { formatCents } from "@/lib/utils";
 
 /**
  * Big Ideas Day pitches, on the admin Schedule page: what members chose, and
@@ -25,6 +31,7 @@ export default function BigIdeasPitchesPanel({ board, fixtures }: { board: Staff
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
   async function place(topicId: string, input: Omit<Parameters<typeof placeTopic>[0], "topicId">) {
@@ -33,6 +40,21 @@ export default function BigIdeasPitchesPanel({ board, fixtures }: { board: Staff
     const result = await placeTopic({ topicId, ...input });
     setBusyId(null);
     if (!result.success) return setError(result.error);
+    startTransition(() => router.refresh());
+  }
+
+  // Money leaves on this press and does not come back, so it asks once.
+  async function refundDeposit(topic: StaffTopic) {
+    if (topic.depositRefundCents === null) return;
+    const amount = formatCents(topic.depositRefundCents);
+    if (!window.confirm(`Refund ${amount} to ${topic.orgName}'s card? This cannot be undone.`)) return;
+    setBusyId(topic.id);
+    setError(null);
+    setNotice(null);
+    const result = await refundPresentationDeposit(topic.id);
+    setBusyId(null);
+    if (!result.success) return setError(result.error);
+    setNotice(`${formatCents(result.data.refundedCents)} refunded to ${topic.orgName}.`);
     startTransition(() => router.refresh());
   }
 
@@ -111,6 +133,9 @@ export default function BigIdeasPitchesPanel({ board, fixtures }: { board: Staff
       {error ? (
         <p className="mx-4 mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>
       ) : null}
+      {notice ? (
+        <p className="mx-4 mt-3 rounded border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">{notice}</p>
+      ) : null}
 
       <Group
         heading="Presentations"
@@ -144,6 +169,7 @@ export default function BigIdeasPitchesPanel({ board, fixtures }: { board: Staff
         )}
         busyId={busyId}
         onPlace={place}
+        onRefund={refundDeposit}
       />
 
       <Group
@@ -155,11 +181,13 @@ export default function BigIdeasPitchesPanel({ board, fixtures }: { board: Staff
         renderControls={(topic) => <TableControls topic={topic} busy={busyId === topic.id} onPlace={place} />}
         busyId={busyId}
         onPlace={place}
+        onRefund={refundDeposit}
       />
 
       <p className="border-t border-gray-200 px-4 py-3 text-xs text-gray-500">
         Members see a running pitch with its time or table on the Big Ideas Day page, and a declined
-        one drops off it. Declining does not refund a deposit; refund it from the partner&apos;s order.
+        one drops off it. Declining does not refund a deposit. Refund it from the declined pitch&apos;s own
+        row, which also takes back the presentation slot.
       </p>
     </div>
   );
@@ -176,6 +204,7 @@ function Group({
   renderControls,
   busyId,
   onPlace,
+  onRefund,
 }: {
   heading: string;
   where: string | null;
@@ -185,6 +214,7 @@ function Group({
   renderControls: (topic: StaffTopic) => React.ReactNode;
   busyId: string | null;
   onPlace: Place;
+  onRefund: (topic: StaffTopic) => void;
 }) {
   // Most-chosen first: the order staff read it in. Declined sink to the foot.
   const ordered = [...topics].sort(
@@ -232,6 +262,16 @@ function Group({
                     >
                       Undo
                     </button>
+                    {topic.depositRefundCents !== null ? (
+                      <button
+                        type="button"
+                        className={quietButton}
+                        disabled={busyId === topic.id}
+                        onClick={() => onRefund(topic)}
+                      >
+                        Refund the deposit ({formatCents(topic.depositRefundCents)})
+                      </button>
+                    ) : null}
                   </>
                 ) : (
                   <>

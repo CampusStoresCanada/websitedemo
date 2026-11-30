@@ -375,6 +375,8 @@ export type StaffTopic = {
   tableLabel: string | null;
   /** A partner's $250 deposit is on record for this pitch. */
   hasDeposit: boolean;
+  /** What refunding that deposit sends back, tax included. Null when it is not held on a paid order. */
+  depositRefundCents: number | null;
 };
 
 export type StaffTopicBoard = {
@@ -439,6 +441,20 @@ export async function listTopicsForStaff(
     if (ballotIds.has(sel.ballot_id)) votes.set(sel.topic_id, (votes.get(sel.topic_id) ?? 0) + 1);
   }
 
+  // What each deposit cost, tax included: the order line it was bought on.
+  const purchaseIds = [...new Set((rows ?? []).map((r) => r.deposit_purchase_id).filter((id): id is string => Boolean(id)))];
+  const { data: purchases } = purchaseIds.length
+    ? await db.from("entity_purchases").select("id, order_item_id").in("id", purchaseIds)
+    : { data: [] };
+  const itemIds = (purchases ?? []).map((p) => p.order_item_id).filter((id): id is string => Boolean(id));
+  const { data: depositItems } = itemIds.length
+    ? await db.from("conference_order_items").select("id, total_cents").in("id", itemIds)
+    : { data: [] };
+  const itemTotal = new Map((depositItems ?? []).map((i) => [i.id, i.total_cents]));
+  const depositCents = new Map(
+    (purchases ?? []).map((p) => [p.id, p.order_item_id ? (itemTotal.get(p.order_item_id) ?? null) : null])
+  );
+
   return {
     success: true,
     data: {
@@ -460,6 +476,7 @@ export async function listTopicsForStaff(
           startTime: r.scheduled_at ? hhmm(wallMinutesInZone(r.scheduled_at, timeZone)) : null,
           tableLabel: r.table_label,
           hasDeposit: Boolean(r.deposit_purchase_id),
+          depositRefundCents: r.deposit_purchase_id ? (depositCents.get(r.deposit_purchase_id) ?? null) : null,
         };
       }),
     },
@@ -574,4 +591,95 @@ export async function placeTopic(params: {
   revalidatePath("/big-ideas-day");
   revalidatePath(`/admin/conference/${topic.conference_id}/schedule`);
   return { success: true, data: null };
+}
+
+/**
+ * Send a declined presenter's deposit back, and take the slot it bought.
+ *
+ * Two things that already exist, in the order the booth cancellation does
+ * them: the order's own refund (requestConferenceRefund, for exactly what the
+ * deposit line cost with its tax), then the release of what was bought (the
+ * purchase row, whose holding goes with it). The pitch then reads "no deposit
+ * on record", because that is true.
+ *
+ * ⛔ A press of its own, never a side effect of declining: declining is
+ * reversible and a refund is not.
+ */
+export async function refundPresentationDeposit(topicId: string): Promise<Result<{ refundedCents: number }>> {
+  const auth = await requireAdmin();
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const db = createAdminClient();
+  const { data: topic } = await db
+    .from("conference_topics")
+    .select("id, conference_id, organization_id, status, deposit_purchase_id")
+    .eq("id", topicId)
+    .maybeSingle();
+  if (!topic) return { success: false, error: "That pitch no longer exists." };
+  if (!topic.deposit_purchase_id) return { success: false, error: "No deposit is on record for this pitch." };
+  if (topic.status !== "declined") {
+    return { success: false, error: "Decline the pitch first. A deposit is refunded only when the presentation is not running." };
+  }
+
+  // One deposit can carry more than one pitch. It stays while any of them might run.
+  const { data: siblings } = await db
+    .from("conference_topics")
+    .select("title, status")
+    .eq("deposit_purchase_id", topic.deposit_purchase_id)
+    .neq("id", topic.id)
+    .in("status", ["submitted", "proposed", "scheduled"]);
+  if (siblings?.length) {
+    return {
+      success: false,
+      error: `This deposit also covers "${siblings[0].title}", which has not been declined.`,
+    };
+  }
+
+  const { data: purchase } = await db
+    .from("entity_purchases")
+    .select("id, order_item_id")
+    .eq("id", topic.deposit_purchase_id)
+    .maybeSingle();
+  const { data: item } = purchase?.order_item_id
+    ? await db
+        .from("conference_order_items")
+        .select("id, order_id, total_cents")
+        .eq("id", purchase.order_item_id)
+        .maybeSingle()
+    : { data: null };
+  if (!purchase || !item) {
+    return { success: false, error: "This deposit was not bought on an order, so there is nothing to refund from here." };
+  }
+
+  const { requestConferenceRefund } = await import("@/lib/actions/conference-commerce");
+  const refund = await requestConferenceRefund(item.order_id, item.total_cents, {
+    overrideReason: "Big Ideas Day presentation deposit, pitch not selected",
+  });
+  if (!refund.success) return { success: false, error: refund.error };
+
+  const { error: releaseError } = await db.from("entity_purchases").delete().eq("id", purchase.id);
+  await logAuditEventSafe({
+    action: "big_ideas.deposit_refunded",
+    entityType: "conference_topic",
+    entityId: topic.id,
+    actorId: auth.ctx.userId,
+    actorType: "user",
+    details: {
+      orderId: item.order_id,
+      refundedCents: item.total_cents,
+      stripeRefundId: refund.data.stripeRefundId,
+      purchaseId: purchase.id,
+      released: !releaseError,
+    },
+  });
+  if (releaseError) {
+    return {
+      success: false,
+      error: `The refund went through (${refund.data.stripeRefundId}) but the presentation slot was not released: ${releaseError.message}. Do not refund again.`,
+    };
+  }
+
+  revalidatePath("/big-ideas-day");
+  revalidatePath(`/admin/conference/${topic.conference_id}/schedule`);
+  return { success: true, data: { refundedCents: item.total_cents } };
 }
