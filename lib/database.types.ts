@@ -8278,6 +8278,7 @@ export type Database = {
           created_by: string | null
           description: string | null
           ends_at: string | null
+          featured_image_url: string | null
           google_event_id: string | null
           google_meet_link: string | null
           id: string
@@ -8301,6 +8302,7 @@ export type Database = {
           created_by?: string | null
           description?: string | null
           ends_at?: string | null
+          featured_image_url?: string | null
           google_event_id?: string | null
           google_meet_link?: string | null
           id?: string
@@ -8324,6 +8326,7 @@ export type Database = {
           created_by?: string | null
           description?: string | null
           ends_at?: string | null
+          featured_image_url?: string | null
           google_event_id?: string | null
           google_meet_link?: string | null
           id?: string

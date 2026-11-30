@@ -200,15 +200,86 @@ export interface CircleEvent {
   updated_at: string;
 }
 
+/**
+ * What Circle actually accepts when CREATING an event.
+ *
+ * ⛔ THE SHAPE IS NESTED, AND THIS WAS WRONG FOR MONTHS. The old version of
+ * this interface was flat — name, starts_at, location_type and the rest all at
+ * the top level — and carried no `status` at all. Circle requires `name`,
+ * `space_id` and `status` on the event, and takes the scheduling and location
+ * fields inside `event_setting_attributes`. Every push 422'd.
+ *
+ * Nothing said so. `pushEventToCircle` is called fire-and-forget with a
+ * `.catch(console.error)`, so the failure went to a server log nobody reads
+ * and the admin screen still said "published". Measured 2026-11-30: of 65
+ * events, 51 carried a Circle id and all 51 had `circle_origin: true` — pulled
+ * FROM Circle. Fourteen were created on the website, including every board
+ * meeting, and not one of them ever reached Circle.
+ *
+ * ⚠️ `ends_at` is not a field. Circle takes `duration_in_seconds` and computes
+ * the end from the start.
+ */
 export interface CircleEventInput {
+  /** Required, and must be non-blank even for a draft. */
   name: string;
+  /** Event description as HTML. */
   body?: string;
-  starts_at: string;
-  ends_at?: string;
-  location_type?: "virtual" | "in_person";
+  space_id: number;
+  status: "draft" | "published";
+  /**
+   * `signed_id` of the cover image, NOT a URL.
+   *
+   * Circle stores images in its own ActiveStorage, so a picture has to be
+   * uploaded to Circle before it can be attached — see `uploadImage` on the
+   * client. The website keeps its own copy in `events.featured_image_url`;
+   * this is the same picture, uploaded a second time to Circle's store.
+   */
+  cover_image?: string;
+  /** Circle member id to credit as the event's author. Defaults to the API key's owner. */
+  user_id?: number;
+  event_setting_attributes?: CircleEventSettingInput;
+}
+
+export interface CircleEventSettingInput {
+  /** ISO 8601. */
+  starts_at?: string;
+  /** Circle has no end time — it stores a duration and derives the end. */
+  duration_in_seconds?: number;
+  location_type?: "virtual" | "in_person" | "tbd" | "live_stream" | "live_room";
+  /**
+   * ⚠️ A STRINGIFIED Google Places result, not an address.
+   *
+   * Circle stores whatever it is given here verbatim and its own UI reads
+   * `formatted_address` out of it. We hold plain address text, so the push
+   * wraps it in that one field rather than sending a bare string Circle's
+   * event page would render as nothing.
+   */
   in_person_location?: string;
   virtual_location_url?: string;
-  space_id: number;
+  /**
+   * Display name of the host, e.g. "Greg McPherson".
+   *
+   * ⛔ A STRING, not a member link — Circle will show whatever it is told.
+   * The push derives it from whoever holds the role, so it keeps saying the
+   * right name after the person changes. See `eventHostName`.
+   */
+  host?: string;
+  /**
+   * ⛔ Circle DEFAULTS THIS TO TRUE — publishing emails the whole space.
+   * The push sends false; see the note where it is set.
+   */
+  send_publish_email?: boolean;
+}
+
+/** What Circle hands back from its direct-upload endpoint. */
+export interface CircleDirectUpload {
+  id: number;
+  /** The value to pass as `cover_image`. */
+  signed_id: string;
+  direct_upload: {
+    url: string;
+    headers: Record<string, string>;
+  };
 }
 
 export interface CircleEventAttendee {

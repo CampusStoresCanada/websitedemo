@@ -14,6 +14,7 @@ import type { Event, EventAudienceMode, CreateEventPayload, UpdateEventPayload }
 import { AUDIENCE_MODE_LABELS, AUDIENCE_MODE_DESCRIPTIONS } from "@/lib/events/types";
 import { TAG_GROUPS } from "@/lib/events/tags";
 import RichTextEditor from "@/components/ui/RichTextEditor";
+import { uploadEditorImage } from "@/lib/actions/upload-editor-image";
 import BoardMeetingDocuments from "@/components/admin/events/BoardMeetingDocuments";
 
 /**
@@ -47,6 +48,9 @@ export default function EventForm({ event, isEdit = false, fromReview = false, g
   const [title, setTitle] = useState(event?.title ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
   const [bodyHtml, setBodyHtml] = useState(event?.body_html ?? "");
+  const [featuredImageUrl, setFeaturedImageUrl] = useState(event?.featured_image_url ?? "");
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [startsAt, setStartsAt] = useState(
     event?.starts_at ? utcToLocalInput(event.starts_at) : ""
   );
@@ -156,6 +160,8 @@ export default function EventForm({ event, isEdit = false, fromReview = false, g
       title,
       description: description || undefined,
       body_html: bodyHtml || undefined,
+      // Empty string clears it; undefined would leave the old picture in place.
+      featured_image_url: featuredImageUrl || null,
       starts_at: new Date(startsAt).toISOString(),
       ends_at: endsAt ? new Date(endsAt).toISOString() : undefined,
       is_virtual: isVirtual,
@@ -311,6 +317,65 @@ export default function EventForm({ event, isEdit = false, fromReview = false, g
             />
           </div>
         )}
+
+        {/*
+          Cover image. Uploaded with the SAME action the rich-text editor uses,
+          into the same `event-content` bucket — this is not a second uploader,
+          only a second place to call the one that exists.
+
+          ⚠️ Circle will not take the URL. The push uploads the picture into
+          Circle's own store when the event is published; see
+          `coverImageSignedId` in lib/circle/event-sync.ts.
+        */}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Cover image</label>
+          {featuredImageUrl ? (
+            <div className="space-y-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={featuredImageUrl}
+                alt="Event cover"
+                className="w-full max-w-xl rounded-lg border border-gray-200 object-cover"
+              />
+              <button
+                type="button"
+                onClick={() => setFeaturedImageUrl("")}
+                className="text-sm text-gray-600 underline hover:text-gray-900"
+              >
+                Remove this image
+              </button>
+            </div>
+          ) : (
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              disabled={imageUploading}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setImageUploading(true);
+                setImageError(null);
+                const fd = new FormData();
+                fd.append("file", file);
+                const result = await uploadEditorImage(fd);
+                setImageUploading(false);
+                e.target.value = "";
+                if ("error" in result) {
+                  setImageError(result.error);
+                  return;
+                }
+                setFeaturedImageUrl(result.url);
+              }}
+              className="block w-full text-sm text-gray-600 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2 file:text-sm file:font-medium hover:file:bg-gray-200"
+            />
+          )}
+          <p className="mt-1 text-xs text-gray-500">
+            {imageUploading
+              ? "Uploading…"
+              : "Shown at the top of the event page, and used as the cover in Circle. Circle shows these at 1024×366."}
+          </p>
+          {imageError && <p className="mt-1 text-xs text-red-600">{imageError}</p>}
+        </div>
       </fieldset>
 
       {/* Dates */}

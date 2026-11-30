@@ -43,6 +43,14 @@ export interface Event {
   title: string;
   description: string | null;
   body_html: string | null;
+  /**
+   * Public URL of the event's cover image, in the `event-content` bucket.
+   *
+   * Rendered at the top of the public event page, and pushed to Circle as the
+   * event's cover — where every event already has one. Null for the events
+   * that predate it, which render exactly as they did.
+   */
+  featured_image_url: string | null;
   starts_at: string;
   ends_at: string | null;
   location: string | null;
@@ -133,6 +141,7 @@ export interface CreateEventPayload {
   title: string;
   description?: string;
   body_html?: string;
+  featured_image_url?: string | null;
   starts_at: string;
   ends_at?: string;
   location?: string;
@@ -149,6 +158,7 @@ export interface UpdateEventPayload {
   slug?: string;
   description?: string;
   body_html?: string;
+  featured_image_url?: string | null;
   starts_at?: string;
   ends_at?: string;
   location?: string;

@@ -17,7 +17,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCircleClient } from "@/lib/circle/client";
 import { getCircleConfig } from "@/lib/circle/config";
-import type { CircleEvent } from "@/lib/circle/types";
+import type { CircleEvent, CircleEventInput } from "@/lib/circle/types";
+import { loadBoardRegister } from "@/lib/governance/register";
+import { raiseAlertIfNotOpen } from "@/lib/ops/alerts";
 import { parseSupabaseTimestamp, isValidDate } from "@/lib/time/supabase-timestamp";
 
 // ---------------------------------------------------------------------------
@@ -32,8 +34,12 @@ function getEventsSpaceId(): number | null {
   return isNaN(n) ? null : n;
 }
 
-/** Convert a website event row into a Circle event payload. */
-function buildCirclePayload(event: {
+/** Supabase returns timestamps without a Z — normalise to ISO 8601 UTC. */
+function normalise(s: string | null): string | undefined {
+  return s ? (s.endsWith("Z") || s.includes("+") ? s : s.replace(" ", "T") + "Z") : undefined;
+}
+
+export type WebsiteEventForCircle = {
   title: string;
   description: string | null;
   starts_at: string | null;
@@ -41,25 +47,139 @@ function buildCirclePayload(event: {
   location: string | null;
   is_virtual: boolean;
   virtual_link: string | null;
-}, spaceId: number) {
-  // Supabase returns timestamps without Z — normalise to ISO 8601 UTC
-  const normalise = (s: string | null) =>
-    s
-      ? s.endsWith("Z") || s.includes("+")
-        ? s
-        : s.replace(" ", "T") + "Z"
-      : undefined;
+  audience_mode?: string | null;
+};
+
+/**
+ * Whose events may go to the Circle events space.
+ *
+ * ⛔ THE GATE THE PUSH NEVER HAD, and the reason fixing the payload was not a
+ * one-line change. `CIRCLE_EVENTS_SPACE_ID` is the MEMBERS' events space, and
+ * `transitionEventStatus` pushes anything that reaches "published" — which
+ * includes every board meeting. Of the 14 website-made events on 2026-11-30,
+ * EIGHT were `board`. The old payload was malformed, so none of them ever
+ * arrived; repairing the shape without this list would have put the board's
+ * meetings in front of the whole membership, and Circle's `send_publish_email`
+ * defaults to true, so it would have emailed them about it too.
+ *
+ * So the gate is a list of who may go OUT, not a list of who may not. A new
+ * audience added later is excluded until somebody decides it belongs here,
+ * which is the safe direction for a mistake to fall.
+ */
+const AUDIENCES_PUSHED_TO_CIRCLE = new Set(["public", "members", "members_and_partners"]);
+
+export function mayPushToCircle(audienceMode: string | null | undefined): boolean {
+  return AUDIENCES_PUSHED_TO_CIRCLE.has(audienceMode ?? "");
+}
+
+/**
+ * Convert a website event row into a Circle event payload.
+ *
+ * ⛔ PURE, and exported so the shape can be pinned by a test without a network
+ * call. The shape is the thing that was wrong — see `CircleEventInput` — so it
+ * is the thing worth testing.
+ */
+export function buildCirclePayload(
+  event: WebsiteEventForCircle,
+  spaceId: number,
+  extra: { host?: string | null; coverImage?: string | null } = {}
+): CircleEventInput {
+  const startsAt = normalise(event.starts_at);
+  const endsAt = normalise(event.ends_at);
+
+  // Circle has no end time: it takes a duration and derives the end. A missing
+  // or backwards end is left off entirely rather than sent as zero, which
+  // Circle would render as an event that ends the moment it begins.
+  let duration: number | undefined;
+  if (startsAt && endsAt) {
+    const seconds = Math.round((Date.parse(endsAt) - Date.parse(startsAt)) / 1000);
+    if (Number.isFinite(seconds) && seconds > 0) duration = seconds;
+  }
+
+  const address = event.location?.trim();
 
   return {
     name: event.title,
     body: event.description ?? undefined,
-    starts_at: normalise(event.starts_at)!,
-    ends_at: normalise(event.ends_at),
-    location_type: (event.is_virtual ? "virtual" : "in_person") as "virtual" | "in_person",
-    in_person_location: !event.is_virtual ? (event.location ?? undefined) : undefined,
-    virtual_location_url: event.is_virtual ? (event.virtual_link ?? undefined) : undefined,
     space_id: spaceId,
+    // ⛔ Required by Circle, and absent from every push before 2026-11-30. An
+    // event reaching Circle is one we have already published on the website,
+    // so it is published there too — a draft would be invisible to members
+    // while the website said it was live.
+    status: "published",
+    ...(extra.coverImage ? { cover_image: extra.coverImage } : {}),
+    event_setting_attributes: {
+      ...(startsAt ? { starts_at: startsAt } : {}),
+      ...(duration ? { duration_in_seconds: duration } : {}),
+      location_type: event.is_virtual ? "virtual" : address ? "in_person" : "tbd",
+      // Circle keeps this verbatim and its own page reads `formatted_address`
+      // out of it, so a bare string would render as an empty location.
+      ...(!event.is_virtual && address
+        ? { in_person_location: JSON.stringify({ formatted_address: address }) }
+        : {}),
+      ...(event.is_virtual && event.virtual_link ? { virtual_location_url: event.virtual_link } : {}),
+      ...(extra.host ? { host: extra.host } : {}),
+      // ⛔ Circle defaults this to TRUE: publishing an event emails everyone in
+      // the space. Publishing on the website has never sent a member anything,
+      // and it must not start sending mail to the whole membership as a side
+      // effect of a push that was simply broken before. The event appears in
+      // Circle; announcing it stays a decision somebody makes on purpose.
+      send_publish_email: false,
+    },
   };
+}
+
+/**
+ * The name Circle shows as the host.
+ *
+ * ⛔ The ROLE, not the person. Steve asked for "Greg (or the ED)" — so this
+ * reads whoever holds `executive_director` on the board today, and keeps
+ * saying the right name after Greg does not. A name typed into the push would
+ * be a third place the ED is recorded, and the only one nobody updates.
+ *
+ * Null when there is no holder, which leaves the field off and lets Circle
+ * fall back to the API key's owner, exactly as it did before.
+ */
+export async function eventHostName(asOf: string): Promise<string | null> {
+  try {
+    const register = await loadBoardRegister({
+      bodyKey: "board_of_directors",
+      roleKey: "executive_director",
+      asOf,
+    });
+    return register?.holding[0]?.name?.trim() || null;
+  } catch (err) {
+    console.error("[circle/event-sync] eventHostName failed:", err);
+    return null;
+  }
+}
+
+/**
+ * Put the event's cover image into Circle's store and return its signed id.
+ *
+ * Returns null when there is no picture or the upload fails — a cover image is
+ * decoration, and an event reaching Circle without one is far better than an
+ * event not reaching Circle at all. The caller logs; it does not abort.
+ */
+async function coverImageSignedId(
+  circle: NonNullable<ReturnType<typeof getCircleClient>>,
+  url: string | null
+): Promise<string | null> {
+  if (!url) return null;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      console.error(`[circle/event-sync] cover image fetch failed: ${response.status}`);
+      return null;
+    }
+    const contentType = response.headers.get("content-type") ?? "image/png";
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const filename = url.split("/").pop()?.split("?")[0] || "cover.png";
+    return await circle.uploadImage(bytes, filename, contentType);
+  } catch (err) {
+    console.error("[circle/event-sync] cover image upload failed:", err);
+    return null;
+  }
 }
 
 /**
@@ -154,18 +274,30 @@ export async function pushEventToCircle(eventId: string): Promise<{
   const db = createAdminClient();
   const { data: event } = await db
     .from("events")
-    .select("id, title, description, starts_at, ends_at, location, is_virtual, virtual_link, metadata")
+    .select(
+      "id, title, description, starts_at, ends_at, location, is_virtual, virtual_link, featured_image_url, audience_mode, metadata"
+    )
     .eq("id", eventId)
     .single();
 
   if (!event) return { ok: false, error: "Event not found" };
+
+  // ⛔ The audience gate. A board meeting does NOT go to the members' events
+  // space — see AUDIENCES_PUSHED_TO_CIRCLE. Silent and successful: there is
+  // nothing wrong here, and an alert for every board meeting would train
+  // somebody to ignore the ones that matter.
+  if (!mayPushToCircle(event.audience_mode)) return { ok: true, skipped: true };
 
   // Already pushed
   const existingId = getCircleEventId(event.metadata);
   if (existingId) return { ok: true, skipped: true, circleEventId: existingId };
 
   try {
-    const payload = buildCirclePayload(event, spaceId);
+    const [host, coverImage] = await Promise.all([
+      eventHostName(new Date().toISOString().slice(0, 10)),
+      coverImageSignedId(circle, event.featured_image_url),
+    ]);
+    const payload = buildCirclePayload(event, spaceId, { host, coverImage });
     const circleEvent = await circle.createEvent(payload);
 
     // Store circle_event_id in metadata
@@ -176,8 +308,25 @@ export async function pushEventToCircle(eventId: string): Promise<{
     console.log(`[circle/event-sync] Pushed event ${eventId} → Circle #${circleEvent.id}`);
     return { ok: true, circleEventId: circleEvent.id };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     console.error("[circle/event-sync] pushEventToCircle failed:", err);
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+
+    // ⛔ RAISE, do not just log. This call is made fire-and-forget with a
+    // `.catch(console.error)`, so until 2026-11-30 a failed push went to a
+    // server log nobody reads while the admin screen said "published". That is
+    // how a broken payload survived from March to November without anybody
+    // noticing that no website event had ever reached Circle.
+    //
+    // Keyed by event so one bad event does not mask the next, and stable so a
+    // Resolve that does not fix it only buys until the next attempt.
+    await raiseAlertIfNotOpen({
+      ruleKey: `circle_event_push_failed:${eventId}`,
+      severity: "warning",
+      message: `"${event.title}" is published on the website but did not reach Circle: ${message}`,
+      details: { eventId, title: event.title, spaceId, error: message },
+    }).catch(() => {});
+
+    return { ok: false, error: message };
   }
 }
 
@@ -195,7 +344,9 @@ export async function updateEventInCircle(eventId: string): Promise<{
   const db = createAdminClient();
   const { data: event } = await db
     .from("events")
-    .select("title, description, starts_at, ends_at, location, is_virtual, virtual_link, metadata")
+    .select(
+      "title, description, starts_at, ends_at, location, is_virtual, virtual_link, featured_image_url, metadata"
+    )
     .eq("id", eventId)
     .single();
 
@@ -208,11 +359,27 @@ export async function updateEventInCircle(eventId: string): Promise<{
   if (!spaceId) return { ok: true, skipped: true };
 
   try {
-    await circle.updateEvent(circleEventId, buildCirclePayload(event, spaceId));
+    // ⚠️ The cover image is NOT re-uploaded on every edit — Circle keeps the
+    // one it has, and sending the bytes again on each title change would leave
+    // a new blob in their store every time. A changed picture is handled by
+    // the push that carries it; see `cover_image` on CircleEventInput.
+    const host = await eventHostName(new Date().toISOString().slice(0, 10));
+    await circle.updateEvent(circleEventId, buildCirclePayload(event, spaceId, { host }));
     return { ok: true };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     console.error("[circle/event-sync] updateEventInCircle failed:", err);
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+
+    // Same reasoning as the push: an edit that silently stops reaching Circle
+    // leaves the two showing different times, which is worse than either.
+    await raiseAlertIfNotOpen({
+      ruleKey: `circle_event_update_failed:${eventId}`,
+      severity: "warning",
+      message: `"${event.title}" was edited on the website but the change did not reach Circle: ${message}`,
+      details: { eventId, title: event.title, circleEventId, error: message },
+    }).catch(() => {});
+
+    return { ok: false, error: message };
   }
 }
 
@@ -239,8 +406,11 @@ export async function removeEventFromCircle(eventId: string): Promise<{
   const circleEventId = getCircleEventId(event.metadata);
   if (!circleEventId) return { ok: true, skipped: true };
 
+  const spaceId = getEventsSpaceId();
+  if (!spaceId) return { ok: true, skipped: true };
+
   try {
-    await circle.destroyEvent(circleEventId);
+    await circle.destroyEvent(circleEventId, spaceId);
 
     // Clear circle_event_id from metadata so a re-publish would re-create
     const current = (typeof event.metadata === "object" && event.metadata) ? event.metadata as Record<string, unknown> : {};
@@ -250,8 +420,19 @@ export async function removeEventFromCircle(eventId: string): Promise<{
 
     return { ok: true };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     console.error("[circle/event-sync] removeEventFromCircle failed:", err);
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+
+    // A cancelled meeting still showing on Circle's calendar is the one of
+    // these three failures a member acts on: they turn up to it.
+    await raiseAlertIfNotOpen({
+      ruleKey: `circle_event_remove_failed:${eventId}`,
+      severity: "warning",
+      message: `An event was cancelled or completed on the website but is still on Circle: ${message}`,
+      details: { eventId, circleEventId, error: message },
+    }).catch(() => {});
+
+    return { ok: false, error: message };
   }
 }
 

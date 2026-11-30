@@ -245,6 +245,25 @@ export default async function EventDetailPage({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Main content */}
         <div className="lg:col-span-2">
+          {/*
+            Cover image. Absent on every event made before 2026-11-30, and the
+            page reads exactly as it did without one — no placeholder, no
+            reserved space, because a grey box where a picture is not is worse
+            than no picture.
+
+            ⚠️ Plain <img>, not next/image: the URL is a Supabase public bucket
+            whose host is not in the next.config remote patterns, and widening
+            that list to render one banner is a bigger change than this is.
+          */}
+          {event.featured_image_url && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={event.featured_image_url}
+              alt=""
+              className="w-full rounded-lg mb-5 object-cover"
+            />
+          )}
+
           <div className="flex flex-wrap gap-2 mb-3">
             {isBoardOnly && (
               <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-[#163D6D]/10 text-[#163D6D]">

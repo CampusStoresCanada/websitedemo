@@ -14,6 +14,7 @@ import type {
   CircleEvent,
   CircleEventInput,
   CircleEventAttendee,
+  CircleDirectUpload,
 } from "./types";
 
 interface ListPostsOptions {
@@ -593,20 +594,85 @@ export class CircleAdminClient {
     return this.request<CircleEvent>("GET", `/events/${id}`);
   }
 
+  /**
+   * ⛔ The event goes in a `event` envelope, with `space_id` repeated OUTSIDE
+   * it — Circle reads the space from the top-level copy and rejects the call
+   * without the inner one. This was previously posted flat, which 422'd every
+   * time; see the note on `CircleEventInput`.
+   */
   async createEvent(payload: CircleEventInput): Promise<CircleEvent> {
     return this.request<CircleEvent>("POST", "/events", {
-      body: payload as unknown as Record<string, unknown>,
+      body: {
+        space_id: payload.space_id,
+        event: payload as unknown as Record<string, unknown>,
+      },
     });
   }
 
   async updateEvent(id: number, payload: Partial<CircleEventInput>): Promise<CircleEvent> {
     return this.request<CircleEvent>("PUT", `/events/${id}`, {
-      body: payload as unknown as Record<string, unknown>,
+      body: { event: payload as unknown as Record<string, unknown> },
     });
   }
 
-  async destroyEvent(id: number): Promise<void> {
-    await this.request<void>("DELETE", `/events/${id}`);
+  /**
+   * Put an image into Circle's own store and return the `signed_id` that
+   * attaches it.
+   *
+   * ⛔ Circle will not take a URL for a cover image. It runs Rails
+   * ActiveStorage, so a picture is registered first (which hands back a
+   * presigned PUT and a signed id), then the bytes are sent straight to that
+   * URL, and only then can the signed id be used on an event. Three calls, and
+   * the middle one does NOT go to Circle's API — it goes wherever Circle's
+   * storage lives, with exactly the headers Circle supplied.
+   *
+   * The checksum is a base64 MD5 of the bytes and is not optional: the storage
+   * endpoint verifies it and rejects the upload if it does not match.
+   */
+  async uploadImage(bytes: Uint8Array, filename: string, contentType: string): Promise<string> {
+    const { createHash } = await import("node:crypto");
+    const checksum = createHash("md5").update(bytes).digest("base64");
+
+    const registration = await this.request<CircleDirectUpload>("POST", "/direct_uploads", {
+      body: {
+        blob: {
+          filename,
+          content_type: contentType,
+          byte_size: bytes.byteLength,
+          checksum,
+        },
+      },
+    });
+
+    const put = await fetch(registration.direct_upload.url, {
+      method: "PUT",
+      headers: registration.direct_upload.headers,
+      body: bytes as unknown as BodyInit,
+    });
+
+    if (!put.ok) {
+      throw new CircleApiError(
+        `Circle direct upload PUT failed: ${put.status}`,
+        put.status,
+        await put.text().catch(() => null)
+      );
+    }
+
+    return registration.signed_id;
+  }
+
+  /**
+   * ⛔ `space_id` is REQUIRED, and was missing. Circle answers 404 with
+   * "Missing parameter: space_id" — a status that reads like "already gone"
+   * while meaning "I did not understand you", which is how this one hid.
+   *
+   * Found 2026-11-30 by the push probe, whose own cleanup could not delete the
+   * scratch event it had just created. `removeEventFromCircle` runs when an
+   * event is cancelled or completed, so a cancelled meeting stayed on Circle's
+   * calendar with nothing anywhere saying it had not come off.
+   */
+  async destroyEvent(id: number, spaceId: number): Promise<void> {
+    await this.request<void>("DELETE", `/events/${id}`, { params: { space_id: spaceId } });
   }
 
   // ---- Basic posts + comments ---------------------------------------------
