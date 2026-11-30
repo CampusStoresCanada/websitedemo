@@ -257,32 +257,28 @@ export async function withdrawHotProduct(productId: string): Promise<Result<null
   return { success: true, data: null };
 }
 
-/** Staff: which event people RSVP to, and where members join. */
-export async function saveShowcaseSettings(params: {
-  showcaseId: string;
-  eventId: string | null;
-  joinUrl: string;
-}): Promise<Result<null>> {
+/** Staff: where members join. Shown on the sign-up page and nowhere else. */
+export async function saveJoinLink(showcaseId: string, url: string): Promise<Result<null>> {
   const auth = await requireAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
-  const joinUrl = params.joinUrl.trim();
+  const joinUrl = url.trim();
   if (joinUrl && !/^https:\/\/\S+$/.test(joinUrl)) {
     return { success: false, error: "The join link has to start with https://" };
   }
-  const before = await loadShowcase(params.showcaseId);
-  if (!before) return { success: false, error: "That showcase no longer exists." };
-  const { error } = await hotProductsDb()
+  const { data, error } = await hotProductsDb()
     .from("hot_product_showcases")
-    .update({ event_id: params.eventId, join_url: joinUrl || null, updated_at: new Date().toISOString() })
-    .eq("id", params.showcaseId);
+    .update({ join_url: joinUrl || null, updated_at: new Date().toISOString() })
+    .eq("id", showcaseId)
+    .select("id");
   if (error) return { success: false, error: error.message };
+  if (!data?.length) return { success: false, error: "That showcase no longer exists." };
   await logAuditEventSafe({
-    action: "hot_product_showcase_settings",
+    action: "hot_product_showcase_join_link",
     entityType: "hot_product_showcase",
-    entityId: params.showcaseId,
+    entityId: showcaseId,
     actorId: auth.ctx.userId,
     actorType: "user",
-    details: { eventId: { from: before.eventId, to: params.eventId }, joinUrlSet: !!joinUrl },
+    details: { set: !!joinUrl },
   });
   revalidatePath("/admin/hot-products");
   revalidatePath("/hot-products");

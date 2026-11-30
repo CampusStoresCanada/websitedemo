@@ -1,10 +1,9 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
-import ShowcaseSettingsForm from "@/components/hot-products/ShowcaseSettingsForm";
+import JoinLinkForm from "@/components/hot-products/JoinLinkForm";
 import { formatDeadline } from "@/lib/benchmarking/deadline";
 import { loadCurrentShowcase, loadExhibitors, loadHotProducts } from "@/lib/hot-products/data";
-import { loadEventOptions, loadShowcaseRsvps } from "@/lib/hot-products/staff";
 import {
   formatMargin,
   formatPrice,
@@ -69,19 +68,14 @@ export default async function AdminHotProductsPage({
 
   // Test schools are left out of the real list; ?test=1 shows a rehearsal.
   const includeTest = (await searchParams).test === "1";
-  const [entries, exhibitors, events, rsvps] = await Promise.all([
+  const [entries, exhibitors] = await Promise.all([
     loadHotProducts(showcase.id, { includeTest }),
     loadExhibitors(showcase.conferenceId),
-    loadEventOptions(),
-    loadShowcaseRsvps(showcase),
   ]);
 
   const order = runningOrder(entries, showcase.slotsCloseAt);
   const tags = tagList(entries, exhibitors);
   const boothOf = new Map(exhibitors.map((e) => [e.organizationId, e]));
-  const started = new Set(entries.map((e) => e.signedUpBy));
-  const waiting = rsvps.invites.filter((i) => i.sentAt && !started.has(i.userId));
-  const failed = rsvps.invites.filter((i) => !i.sentAt && i.error);
   const forStorePages = entries.filter((e) => e.useOnStorePage && e.photoUrl);
 
   return (
@@ -105,17 +99,7 @@ export default async function AdminHotProductsPage({
       />
 
       <section className="rounded-xl border border-gray-200 p-4">
-        <ShowcaseSettingsForm
-          showcaseId={showcase.id}
-          eventId={showcase.eventId}
-          joinUrl={showcase.joinUrl}
-          events={events.map((e) => ({ id: e.id, label: `${e.title}, ${showcaseDay(e.startsAt)}` }))}
-        />
-        <p className="mt-3 text-sm text-gray-600">
-          {showcase.eventId
-            ? "Every member who RSVPs to this event, here or in Circle, is emailed the sign-up page within about an hour."
-            : "Link the event and every member who RSVPs, here or in Circle, is emailed the sign-up page. Nothing is sent until then."}
-        </p>
+        <JoinLinkForm showcaseId={showcase.id} joinUrl={showcase.joinUrl} />
       </section>
 
       <section className="space-y-3">
@@ -206,24 +190,6 @@ export default async function AdminHotProductsPage({
           </ul>
         </section>
       )}
-
-      <section className="space-y-2 text-sm text-gray-700">
-        <h2 className="text-lg font-semibold text-gray-900">RSVPs</h2>
-        <p>
-          {rsvps.invites.filter((i) => i.sentAt).length} members emailed the sign-up page. {waiting.length} of them have
-          not started a product.
-        </p>
-        {waiting.length > 0 && <p className="text-gray-600">Not started: {waiting.map((w) => w.name).join(", ")}</p>}
-        {failed.length > 0 && (
-          <p className="font-medium text-[#C81E22]">Email failed: {failed.map((f) => `${f.name} (${f.error})`).join(", ")}</p>
-        )}
-        {rsvps.unmatched.length > 0 && (
-          <p className="text-gray-600">
-            RSVP&apos;d in Circle with no login here, so nothing was sent. Vendors can be in this list:{" "}
-            {rsvps.unmatched.join(", ")}
-          </p>
-        )}
-      </section>
     </div>
   );
 }

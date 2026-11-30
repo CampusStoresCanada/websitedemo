@@ -502,7 +502,6 @@ export async function syncEventRsvps(
           circle_event_id: circleEventId,
           circle_member_id: attendee.community_member_id,
           circle_attendee_id: attendee.id,
-          member_name: attendee.member_name,
           supabase_user_id: supabaseUserId,
           rsvp_status: attendee.rsvp_status,
           reconciled: supabaseUserId ? registeredUserIds.has(supabaseUserId) : false,

@@ -94,7 +94,7 @@ export default async function HotProductsPage() {
           <>
             <p className="text-gray-700">
               Show other stores what&apos;s working in yours. You get two minutes, and we make your slide from what you
-              fill in here.
+              fill in here. No product this time? Come and watch. You&apos;ll join from this page.
             </p>
             <p className="text-gray-700">
               You present in the order you finish. Finish by {closesOn} to hold your place. After that you go to the
