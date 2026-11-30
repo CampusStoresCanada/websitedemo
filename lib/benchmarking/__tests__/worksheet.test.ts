@@ -226,7 +226,7 @@ describe("the printed sheet shows the full scope", () => {
         .lists.flatMap((l) => l.columns ?? [])
         .join(" | ");
 
-    for (const shared of ["Retail sales ($)", "Gross margin (%)", "Sold at (location)", "Buyer (name)"]) {
+    for (const shared of ["In-store sales ($)", "Gross margin (%)", "Sold at (location)", "Buyer (name)"]) {
       expect(columnsIn("general_merchandise")).toContain(shared);
       expect(columnsIn("course_materials")).toContain(shared);
     }

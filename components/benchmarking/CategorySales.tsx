@@ -47,7 +47,7 @@ import type { SurveyLocation } from "@/lib/actions/benchmarking-locations";
 const MEASURES = [
   {
     key: "retailSales" as const,
-    label: "Retail sales",
+    label: "In-store sales",
     unit: "$",
     help: "In-store sales for the fiscal year, in dollars. Exclude tax.",
   },
@@ -55,7 +55,7 @@ const MEASURES = [
     key: "onlineSales" as const,
     label: "Online sales",
     unit: "$",
-    help: "Sold through your web store, in dollars. Exclude tax. Counted separately from Retail, not inside it.",
+    help: "Sold through your web store, in dollars. Exclude tax. Counted separately from In-store sales, not inside it.",
   },
   {
     key: "grossMarginPct" as const,

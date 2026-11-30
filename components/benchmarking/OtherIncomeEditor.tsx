@@ -13,7 +13,7 @@ import Explain from "./Explain";
 /**
  * §4 Other Income — money booked through the store that is not merchandise.
  *
- * ⛔ Retail and online only. Money the INSTITUTION collects is not the store's
+ * ⛔ In-store and online only. Money the INSTITUTION collects is not the store's
  * revenue and is asked in the Inclusive & Equitable Access section, where the
  * store also decides whether it should count toward its comparison at all.
  *
@@ -84,7 +84,7 @@ export default function OtherIncomeEditor({
         <dl className="mt-2 space-y-1 text-sm">
           <div className="flex justify-between">
             <dt className="text-gray-700">
-              <Explain text="Retail plus Online across every category you added in Section 2, General Merchandise.">
+              <Explain text="In-store plus Online across every category you added in Section 2, General Merchandise.">
                 General merchandise
               </Explain>
             </dt>
@@ -92,7 +92,7 @@ export default function OtherIncomeEditor({
           </div>
           <div className="flex justify-between">
             <dt className="text-gray-700">
-              <Explain text="Retail plus Online across every format you added in Section 3, Course Materials.">
+              <Explain text="In-store plus Online across every format you added in Section 3, Course Materials.">
                 Course materials
               </Explain>
             </dt>
@@ -163,7 +163,7 @@ export default function OtherIncomeEditor({
       </div>
 
       <p className="mt-3 text-xs text-gray-600">
-        Retail and online income booked through your store that is not merchandise.
+        In-store and online income booked through your store that is not merchandise.
         Services you told us you offer are listed already.
       </p>
 

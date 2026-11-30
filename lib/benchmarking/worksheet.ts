@@ -581,7 +581,7 @@ function listsForSection(
           intro:
             "These categories are new this year, so there is nothing to carry forward and this table starts empty. Fill it in using the new cuts. Blank rows are for subcategory splits: write the subcategory name in the first column and give its figures instead of the department's.",
           nameColumn: "Category",
-          columns: ["Retail sales ($)", "Online sales ($)", "Gross margin (%)"],
+          columns: ["In-store sales ($)", "Online sales ($)", "Gross margin (%)"],
           rowLabels: departments.map((d) => d.label),
           extraBlankRows: 6,
         },
@@ -628,7 +628,7 @@ function listsForSection(
           intro:
             "These formats are new this year, so there is nothing to carry forward and this table starts empty. The columns match General Merchandise, so the two add up together.",
           nameColumn: "Format",
-          columns: ["Retail sales ($)", "Online sales ($)", "Gross margin (%)"],
+          columns: ["In-store sales ($)", "Online sales ($)", "Gross margin (%)"],
           rowLabels: formats.map((f) => f.label),
         },
         {

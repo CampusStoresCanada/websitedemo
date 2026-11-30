@@ -338,7 +338,7 @@ export default function ReviewFinancials({
           override={current["gm_retail"] ?? null}
           onOverwrite={openOverwrite}
           value={money(gmRetail)}
-          from="Every category's Retail column in General Merchandise, added up"
+          from="Every category's In-store column in General Merchandise, added up"
           indent
           onJump={() => onJumpToSection("general_merchandise")}
         />
@@ -360,7 +360,7 @@ export default function ReviewFinancials({
           override={current["cm_retail"] ?? null}
           onOverwrite={openOverwrite}
           value={money(cmRetail)}
-          from="Every category's Retail column in Course Materials, added up"
+          from="Every category's In-store column in Course Materials, added up"
           indent
           onJump={() => onJumpToSection("course_materials")}
         />
