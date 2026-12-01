@@ -600,8 +600,8 @@ export async function createQBVendor(input: QBVendorInput): Promise<QBVendor> {
   return res.Vendor;
 }
 
-export async function createQBBill(input: QBBillInput): Promise<{ Id: string }> {
-  const res = await qbRequest<{ Bill: { Id: string } }>("POST", "/bill", input);
+export async function createQBBill(input: QBBillInput): Promise<{ Id: string; TotalAmt?: number }> {
+  const res = await qbRequest<{ Bill: { Id: string; TotalAmt?: number } }>("POST", "/bill", input);
   return res.Bill;
 }
 

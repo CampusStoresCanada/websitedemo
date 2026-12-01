@@ -75,6 +75,35 @@ describe("voidOpenDuesInvoices", () => {
     expect(stripeMock.invoices.voidInvoice).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an August tax correction", { correction_type: "tax_only", corrects_invoice_id: "orig" }],
+    ["a QuickBooks balance billed from the site", { pays_qbo_invoice_id: "1188", corrects_invoice_id: "orig" }],
+  ])("keeps %s when the dues it finishes were paid", async (_what, metadata) => {
+    const { tables, db } = fakeDb(
+      [
+        { id: "orig", organization_id: "org", type: "partnership", status: "paid", stripe_invoice_id: "in_orig" },
+        { id: "tax", organization_id: "org", type: "partnership", status: "invoiced", stripe_invoice_id: "in_tax", total_cents: 3000, metadata },
+        { id: "dues", organization_id: "org", type: "partnership", status: "invoiced", stripe_invoice_id: "in_dues", total_cents: 63000 },
+      ],
+      [{ invoice_id: "tax", qbo_invoice_id: "1188" }]
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const voided = await voidOpenDuesInvoices(db as any, "org", { reason: "dues paid" });
+    expect(voided).toEqual(["dues"]);
+    expect(tables.invoices.map((i) => i.status)).toEqual(["paid", "invoiced", "voided"]);
+    expect(stripeMock.invoices.voidInvoice).toHaveBeenCalledTimes(1);
+    expect(raiseAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("still voids a balance invoice whose dues were never paid", async () => {
+    const { db } = fakeDb([
+      { id: "orig", organization_id: "org", type: "partnership", status: "voided" },
+      { id: "bal", organization_id: "org", type: "partnership", status: "invoiced", stripe_invoice_id: "in_bal", total_cents: 63000, metadata: { pays_qbo_invoice_id: "1188", corrects_invoice_id: "orig" } },
+    ]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await voidOpenDuesInvoices(db as any, "org", { reason: "test" })).toEqual(["bal"]);
+  });
+
   it("asks the bookkeeper to void it in QuickBooks when it already posted", async () => {
     const { db } = fakeDb(
       [{ id: "dues", organization_id: "org", type: "partnership", status: "invoiced", stripe_invoice_id: "in_dues", total_cents: 63000 }],

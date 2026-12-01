@@ -214,6 +214,12 @@ export const DUES_INVOICE_TYPES = ["membership", "partnership"] as const;
  * invoice the org had, so paying dues would have voided an unrelated
  * conference invoice still awaiting payment.
  *
+ * Never what is left on dues that were already paid (an August tax
+ * correction, or a QuickBooks balance billed from the site). Paying the next
+ * year's dues doesn't settle last year's tax, and that invoice's queue row
+ * names the PAID original in QuickBooks, so the alert below would have asked
+ * the bookkeeper to void it.
+ *
  * QuickBooks: an invoice voided before it posts is skipped by the export
  * worker. One that already posted stays open there, and nothing here can void
  * it, so the bookkeeper gets an alert naming it.
@@ -225,14 +231,33 @@ export async function voidOpenDuesInvoices(
 ): Promise<string[]> {
   const { data: open } = await db
     .from("invoices")
-    .select("id, status, stripe_invoice_id, total_cents")
+    .select("id, status, stripe_invoice_id, total_cents, metadata")
     .eq("organization_id", organizationId)
     .in("type", [...DUES_INVOICE_TYPES])
     .in("status", ["invoiced", "pending_settlement", "draft"])
     .neq("id", opts.exceptInvoiceId ?? "00000000-0000-0000-0000-000000000000");
 
+  const correctedId = (inv: { metadata: unknown }): string | null => {
+    const id = (inv.metadata as Record<string, unknown> | null)?.corrects_invoice_id;
+    return typeof id === "string" ? id : null;
+  };
+  const correctedIds = (open ?? []).map(correctedId).filter((id): id is string => id !== null);
+  let paidOriginals = new Set<string>();
+  if (correctedIds.length > 0) {
+    const { data: paid, error } = await db
+      .from("invoices")
+      .select("id")
+      .in("id", correctedIds)
+      .eq("status", "paid");
+    // Can't tell: keep them. A void can't be undone.
+    paidOriginals = error ? new Set(correctedIds) : new Set((paid ?? []).map((i) => i.id));
+  }
+
   const voided: string[] = [];
   for (const inv of open ?? []) {
+    const corrects = correctedId(inv);
+    if (corrects && paidOriginals.has(corrects)) continue;
+
     await db
       .from("invoices")
       .update({ status: "voided", reminder_suppressed_at: new Date().toISOString(), updated_at: new Date().toISOString() })

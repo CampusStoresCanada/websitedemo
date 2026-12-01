@@ -11,20 +11,24 @@
 // or someone else), every dollar claimed (Ewa, 2026-11-06). With a tax code on
 // the program, each expense posts before tax under that code and the Bill
 // states the tax the receipts show, since a flight or a hotel rarely carries
-// a flat rate on its whole amount. Without one, the tax paid is its own line.
+// a flat rate on its whole amount. An expense with no tax on it (mileage, a
+// flight bought abroad) posts under the Exempt code, as Ewa enters them, so
+// QuickBooks can't add tax nobody paid. Without a program tax code, the tax
+// paid is its own line.
 // Paying the Bill (cheque or otherwise) happens in QuickBooks.
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { raiseAlertIfNotOpen } from "@/lib/ops/alerts";
 import { isFeatureEnabled } from "@/lib/data";
 import { loadExpenseProgram, loadClaimRow, loadLinesAndReceipts, payeeFromRow, type ClaimRow } from "@/lib/expenses/claims";
-import { lineIsFilled } from "@/lib/expenses/rules";
+import { claimTotals, lineIsFilled } from "@/lib/expenses/rules";
 import {
   createQBBill,
   createQBVendor,
   findQBDocumentByDocNumber,
   findQBVendor,
   fetchQBBookCloseDate,
+  fetchQBTaxCodes,
   fetchQBTaxRate,
   qboDocNumber,
   type QBBillLine,
@@ -61,23 +65,26 @@ export function expenseVendorName(name: string): string {
 
 /**
  * The Bill's lines. With a tax code, one line per expense before tax, under
- * that code; the tax goes on the Bill as a whole (expenseBillTax). Without
- * one, the tax paid is a line of its own, so nothing is lost.
+ * that code (or the exempt code when no tax was paid on it); the tax goes on
+ * the Bill as a whole (expenseBillTax). Without one, the tax paid is a line of
+ * its own, so nothing is lost.
  */
 export function expenseBillLines(params: {
   categories: Array<{ key: string; label: string; measure: string; rateCentsPerKm: number | null }>;
   lines: Array<{ categoryKey: string; amountCents: number; taxCents: number; distanceKm: number | null; description: string | null }>;
   accountId: string;
   taxCodeId: string | null;
+  exemptTaxCodeId: string | null;
 }): QBBillLine[] {
-  const detail = {
-    AccountRef: { value: params.accountId },
-    ...(params.taxCodeId ? { TaxCodeRef: { value: params.taxCodeId } } : {}),
-  };
   const out: QBBillLine[] = [];
   for (const category of params.categories) {
     const line = params.lines.find((l) => l.categoryKey === category.key);
     if (!line) continue;
+    const taxCode = line.taxCents > 0 ? params.taxCodeId : params.exemptTaxCodeId;
+    const detail = {
+      AccountRef: { value: params.accountId },
+      ...(params.taxCodeId && taxCode ? { TaxCodeRef: { value: taxCode } } : {}),
+    };
     const what =
       category.measure === "distance"
         ? `${category.label}: ${line.distanceKm} km at $${((category.rateCentsPerKm ?? 0) / 100).toFixed(2)}/km`
@@ -183,16 +190,22 @@ async function postClaim(db: Db, row: QueueRow): Promise<void> {
 
   const { lines } = await loadLinesAndReceipts(db, claim.id);
   const filled = lines.filter(lineIsFilled);
+  let exemptTaxCodeId: string | null = null;
+  if (program.qboTaxCodeId && filled.some((l) => l.taxCents === 0)) {
+    exemptTaxCodeId = (await fetchQBTaxCodes()).find((c) => c.Name.trim().toLowerCase() === "exempt")?.Id ?? null;
+    if (!exemptTaxCodeId) throw new Error("QuickBooks has no active tax code named Exempt for the expenses with no tax.");
+  }
   const billLines = expenseBillLines({
     categories: program.categories,
     lines: filled,
     accountId: program.qboExpenseAccountId,
     taxCodeId: program.qboTaxCodeId,
+    exemptTaxCodeId,
   });
   if (billLines.length === 0) throw new Error("The claim has nothing to pay.");
 
   let txnTaxDetail: QBTxnTaxDetail | null = null;
-  if (program.qboTaxCodeId) {
+  if (program.qboTaxCodeId && filled.some((l) => l.taxCents > 0)) {
     const rate = await fetchQBTaxRate(program.qboTaxCodeId, "Purchase");
     if (!rate) {
       throw new Error(
@@ -215,6 +228,20 @@ async function postClaim(db: Db, row: QueueRow): Promise<void> {
     ...(txnTaxDetail ? { TxnTaxDetail: txnTaxDetail } : {}),
   });
   await markPosted(db, row, bill.Id);
+
+  // The Bill is what gets paid. QuickBooks working out its own tax instead of
+  // taking ours would pay the claimant the wrong amount, so say so.
+  const claimedCents = claimTotals(filled).totalCents;
+  if (bill.TotalAmt != null && Math.round(bill.TotalAmt * 100) !== claimedCents) {
+    await raiseAlertIfNotOpen({
+      ruleKey: `qbo_expense_bill_total:${claim.id}`,
+      severity: "critical",
+      message:
+        `QuickBooks Bill ${bill.Id} came to $${bill.TotalAmt.toFixed(2)}, but the approved expense claim is ` +
+        `$${(claimedCents / 100).toFixed(2)}. Correct the Bill before paying it.`,
+      details: { expenseClaimId: claim.id, qboBillId: bill.Id, billTotal: bill.TotalAmt, claimedCents },
+    });
+  }
 }
 
 export async function quickbooksExpenseBillExportRun(): Promise<QBConferenceExportJobResult> {

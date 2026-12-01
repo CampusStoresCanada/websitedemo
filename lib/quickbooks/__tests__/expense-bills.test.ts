@@ -19,6 +19,7 @@ describe("the payable's lines", () => {
       lines: [{ categoryKey: "hotel", amountCents: 58850, taxCents: 7650, distanceKm: null, description: null }],
       accountId: "77",
       taxCodeId: null,
+      exemptTaxCodeId: null,
     });
     expect(lines.map((l) => [l.Description, l.Amount])).toEqual([
       ["Hotel", 588.5],
@@ -33,10 +34,11 @@ describe("the payable's lines", () => {
       lines: [{ categoryKey: "mileage", amountCents: 59276, taxCents: 0, distanceKm: 812, description: "Lethbridge to Calgary" }],
       accountId: "77",
       taxCodeId: "3",
+      exemptTaxCodeId: "4",
     });
     expect(lines).toHaveLength(1);
     expect(lines[0].Description).toBe("Mileage: 812 km at $0.73/km (Lethbridge to Calgary)");
-    expect(lines[0].AccountBasedExpenseLineDetail.TaxCodeRef).toEqual({ value: "3" });
+    expect(lines[0].AccountBasedExpenseLineDetail.TaxCodeRef).toEqual({ value: "4" });
   });
 });
 
@@ -49,11 +51,13 @@ describe("the payable's tax, with a tax code", () => {
   ];
 
   it("posts each expense before tax and no tax line, so QuickBooks never taxes the tax", () => {
-    const lines = expenseBillLines({ categories, lines: claimed, accountId: "77", taxCodeId: "3" });
+    const lines = expenseBillLines({ categories, lines: claimed, accountId: "77", taxCodeId: "3", exemptTaxCodeId: "4" });
     expect(lines.map((l) => [l.Description, l.Amount])).toEqual([
       ["Airfare", 847.45],
       ["Mileage: 80 km at $0.73/km", 58.4],
     ]);
+    // Mileage under the GST code would have QuickBooks add tax nobody paid.
+    expect(lines.map((l) => l.AccountBasedExpenseLineDetail.TaxCodeRef?.value)).toEqual(["3", "4"]);
   });
 
   it("states the tax the receipts show, on what was taxed", () => {
