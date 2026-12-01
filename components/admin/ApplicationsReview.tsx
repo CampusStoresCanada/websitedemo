@@ -8,6 +8,7 @@ import {
   fastTrackApplicationVerification,
   mergeApplicationIntoOrganization,
   clearApplicationDuplicateHold,
+  deletePendingApplication,
 } from "@/lib/actions/applications";
 import type { DuplicateOrgMatch } from "@/lib/actions/applications";
 import { parseUTC } from "@/lib/utils";
@@ -102,6 +103,7 @@ export function ApplicationsReview({
     matches: DuplicateOrgMatch[];
   } | null>(null);
   const [fastTrackConfirmId, setFastTrackConfirmId] = useState<string | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [clearHoldNote, setClearHoldNote] = useState("");
 
   async function handleClearHold(id: string) {
@@ -215,6 +217,25 @@ export function ApplicationsReview({
       prev.map((a) => (a.id === id ? { ...a, status: "pending_review" } : a))
     );
     setFastTrackConfirmId(null);
+    router.refresh();
+  }
+
+  async function handleDelete(id: string) {
+    setError(null);
+    setActionLoading(id);
+
+    const result = await deletePendingApplication(id);
+
+    setActionLoading(null);
+
+    if (!result.success) {
+      setError(result.error || "Failed to delete the application");
+      return;
+    }
+
+    setApplications((prev) => prev.filter((a) => a.id !== id));
+    setDeleteConfirmId(null);
+    setExpandedId(null);
     router.refresh();
   }
 
@@ -365,6 +386,10 @@ export function ApplicationsReview({
                           onStartFastTrack={() => setFastTrackConfirmId(app.id)}
                           onCancelFastTrack={() => setFastTrackConfirmId(null)}
                           onConfirmFastTrack={() => handleFastTrack(app.id)}
+                          isDeleteConfirming={deleteConfirmId === app.id}
+                          onStartDelete={() => setDeleteConfirmId(app.id)}
+                          onCancelDelete={() => setDeleteConfirmId(null)}
+                          onConfirmDelete={() => handleDelete(app.id)}
                           clearHoldNote={clearHoldNote}
                           onClearHoldNoteChange={setClearHoldNote}
                           onClearHold={() => handleClearHold(app.id)}
@@ -372,6 +397,7 @@ export function ApplicationsReview({
                             setExpandedId(null);
                             setDuplicateWarning(null);
                             setFastTrackConfirmId(null);
+                            setDeleteConfirmId(null);
                             setClearHoldNote("");
                           }}
                         />
@@ -473,6 +499,10 @@ function ExpandedView({
   onStartFastTrack,
   onCancelFastTrack,
   onConfirmFastTrack,
+  isDeleteConfirming,
+  onStartDelete,
+  onCancelDelete,
+  onConfirmDelete,
   onCollapse,
   clearHoldNote,
   onClearHoldNoteChange,
@@ -503,6 +533,10 @@ function ExpandedView({
   onStartFastTrack: () => void;
   onCancelFastTrack: () => void;
   onConfirmFastTrack: () => void;
+  isDeleteConfirming: boolean;
+  onStartDelete: () => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => void;
   onCollapse: () => void;
   clearHoldNote: string;
   onClearHoldNoteChange: (v: string) => void;
@@ -512,6 +546,13 @@ function ExpandedView({
   const isLoading = actionLoading === app.id;
   const isRejecting = rejectingId === app.id;
   const canAct = app.status === "pending_review";
+  // A paid application or one the board is voting on is not clutter. The action
+  // refuses both; this only decides whether to offer the button.
+  const canDelete =
+    isSuperAdmin &&
+    (app.status === "pending_review" || app.status === "pending_verification") &&
+    !app.paid_at &&
+    !boardVote;
   const onDuplicateHold = isOnDuplicateHold(app);
   const holdMatches = heldMatches(app);
 
@@ -839,6 +880,43 @@ function ExpandedView({
                 Reject
               </button>
             </>
+          )}
+        </div>
+      )}
+
+      {canDelete && (
+        <div className="pt-2 border-t border-gray-200">
+          {isDeleteConfirming ? (
+            <div className="p-3 bg-red-50 rounded-lg border border-red-200 space-y-2">
+              <p className="text-sm text-red-900">
+                Delete this application from {app.applicant_name || "this applicant"} (
+                {app.applicant_email})? It cannot be undone, and they will not be told.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={onConfirmDelete}
+                  disabled={isLoading}
+                  className="px-4 py-1.5 bg-red-600 text-white text-sm font-medium rounded-lg hover:bg-red-700 disabled:opacity-50 transition-colors"
+                >
+                  {isLoading ? "Deleting…" : "Delete application"}
+                </button>
+                <button
+                  onClick={onCancelDelete}
+                  disabled={isLoading}
+                  className="px-4 py-1.5 text-sm text-gray-600 hover:text-gray-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={onStartDelete}
+              disabled={isLoading}
+              className="text-sm text-red-600 hover:text-red-700 font-medium disabled:opacity-50"
+            >
+              Delete application
+            </button>
           )}
         </div>
       )}

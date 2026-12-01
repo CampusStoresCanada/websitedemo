@@ -1433,6 +1433,109 @@ export async function rejectApplication(
 }
 
 // ─────────────────────────────────────────────────────────────────
+// Delete Application (super admin only)
+// ─────────────────────────────────────────────────────────────────
+
+const DELETABLE_STATUSES: readonly string[] = ["pending_verification", "pending_review"];
+
+/**
+ * Removes an application nobody will ever act on: spam, a test, a duplicate
+ * sent from the wrong address. Unlike Reject, the applicant hears nothing.
+ *
+ * Only while it is still pending. An approved application is the record behind
+ * an organization, and a rejected one is the record of a decision.
+ *
+ * Refuses once money or the board is involved. A paid application is a
+ * payment to settle, and deleting one with a vote would cascade the vote and
+ * its ballots away while the post stayed up in Circle. Reject withdraws a vote
+ * properly, so that is where those go.
+ */
+export async function deletePendingApplication(
+  applicationId: string
+): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireSuperAdmin();
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const db = createAdminClient();
+
+  const [appRes, votesRes, paymentsRes] = await Promise.all([
+    db
+      .from("signup_applications")
+      .select("id, status, application_type, applicant_name, applicant_email, application_data, created_at, paid_at")
+      .eq("id", applicationId)
+      .maybeSingle(),
+    db.from("board_votes").select("id").eq("application_id", applicationId).limit(1),
+    db
+      .from("prospective_booth_payments")
+      .select("id")
+      .eq("linked_application_id", applicationId)
+      .limit(1),
+  ]);
+
+  const app = appRes.data;
+  if (!app) return { success: false, error: "Application not found" };
+  if (!DELETABLE_STATUSES.includes(app.status)) {
+    return { success: false, error: `Cannot delete application in ${app.status} status` };
+  }
+
+  // A failed lookup is not "no vote" or "no payment".
+  if (votesRes.error || paymentsRes.error) {
+    console.error("[deletePendingApplication] guard lookup failed", votesRes.error ?? paymentsRes.error);
+    return { success: false, error: "Could not check this application for votes and payments. Nothing was deleted." };
+  }
+  if (app.paid_at || paymentsRes.data.length > 0) {
+    return { success: false, error: "This applicant has paid. Settle the payment before removing the application." };
+  }
+  if (votesRes.data.length > 0) {
+    return { success: false, error: "The board has a vote on this application. Reject it instead, which withdraws the vote." };
+  }
+
+  // Conditional, so an application verified or approved since the read above
+  // is left alone, and a second press finds nothing to delete.
+  const { data: deleted, error } = await db
+    .from("signup_applications")
+    .delete()
+    .eq("id", applicationId)
+    .eq("status", app.status)
+    .is("paid_at", null)
+    .select("id");
+
+  if (error) {
+    console.error("[deletePendingApplication]", error);
+    return { success: false, error: "Failed to delete the application" };
+  }
+  if (!deleted || deleted.length === 0) {
+    return { success: false, error: "This application changed while you were looking at it. Reload and check it." };
+  }
+
+  // After the delete, never before: releasing the hold on an application that
+  // then failed to delete would let a board vote open on it. Resolved by key
+  // because releaseDuplicateHold reads the row, which is gone.
+  await resolveAlertsByRuleKey(duplicateHoldRuleKey(applicationId)).catch((err) =>
+    console.error("[deletePendingApplication] alert resolve failed", err)
+  );
+
+  const data = (app.application_data ?? {}) as Record<string, unknown>;
+  await logAuditEventSafe({
+    action: "application_deleted",
+    entityType: "signup_application",
+    entityId: applicationId,
+    actorId: auth.ctx.userId,
+    details: {
+      status: app.status,
+      applicationType: app.application_type,
+      applicantName: app.applicant_name,
+      applicantEmail: app.applicant_email,
+      organization: data.organization_name ?? data.company_name ?? null,
+      submittedAt: app.created_at,
+    },
+  });
+
+  revalidateApplicationSurfaces();
+  return { success: true };
+}
+
+// ─────────────────────────────────────────────────────────────────
 // Onboarding
 // ─────────────────────────────────────────────────────────────────
 
