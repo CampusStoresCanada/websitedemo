@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { SurveyFieldConfig } from "@/lib/benchmarking/default-field-config";
 import { matchesShowIf } from "@/lib/benchmarking/show-if";
 import { completenessGaps } from "@/lib/benchmarking/completeness";
+import { categorySalesTotal } from "@/lib/benchmarking/financial-lines";
 import type { SurveyCategory } from "@/lib/actions/benchmarking-categories";
 import type {
   OtherIncomeRow,
@@ -192,9 +193,9 @@ export default function ReviewAllAnswers({
         rows={list.map((c) => ({
           key: c.id,
           left: c.department,
-          right: money(
-            c.lines.reduce((t, l) => t + (l.retailSales ?? 0) + (l.onlineSales ?? 0), 0),
-          ),
+          // The lines the statement counts. Adding every line doubled a
+          // department that has been split, and one split and put back.
+          right: money(categorySalesTotal([c])),
         }))}
       />
     );
