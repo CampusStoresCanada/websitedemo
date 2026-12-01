@@ -53,6 +53,20 @@ function accountSetupBlock(code: string, email: string): string {
         </p>`;
 }
 
+type EmailAttachment = { filename: string; content: string | Buffer };
+
+/**
+ * Resend takes a string `content` to be base64, so plain text can arrive as
+ * noise: CANCOLL's first invoice lost its CSV that way on 2026-12-01. A Buffer
+ * arrives as it is. Encoded here so no caller has to remember.
+ */
+function encodeAttachments(attachments: EmailAttachment[] | undefined) {
+  return attachments?.map((a) => ({
+    ...a,
+    content: typeof a.content === "string" ? Buffer.from(a.content, "utf8") : a.content,
+  }));
+}
+
 interface SendEmailOptions {
   to: string;
   /** Copied in, visible to the recipient. Dropped under DEV_EMAIL_INTERCEPT. */
@@ -60,7 +74,12 @@ interface SendEmailOptions {
   subject: string;
   html: string;
   replyTo?: string;
-  attachments?: Array<{ filename: string; content: string | Buffer }>;
+  /**
+   * A string `content` is the file's plain text (a CSV, an .ics) and is sent
+   * as UTF-8. Anything binary goes in as a Buffer. Never pass a base64 string:
+   * it would arrive as the base64 text itself.
+   */
+  attachments?: EmailAttachment[];
   /** Per-recipient unsubscribe/preferences link — see wrapEmailBody. Omit for transactional app emails. */
   manageUrl?: string;
 }
@@ -222,7 +241,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<{ success: b
       subject,
       html: await wrapEmailBody(options.html, undefined, options.manageUrl),
       replyTo: options.replyTo,
-      attachments: options.attachments,
+      attachments: encodeAttachments(options.attachments),
     });
 
     if (error) {
