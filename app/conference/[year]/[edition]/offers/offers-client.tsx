@@ -160,6 +160,7 @@ export default function OffersClient({
               conferenceEdition={conferenceEdition}
               organizationId={organizationId}
               floorPlanUrl={floorPlan!.floorPlanUrl!}
+              surfaces={floorPlan!.surfaces}
               booths={floorPlanBooths}
               myCartOfferIds={myCartOfferIds}
               sponsorshipAnchorId={sponsorshipAnchorId}

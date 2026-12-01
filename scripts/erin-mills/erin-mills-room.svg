@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" font-family="Gotham, 'Helvetica Neue', Arial, sans-serif" font-weight="700" fill="#000">
+  <!-- Drawn from Stronco's plan (Rev 1, Nov 30 2026): 22' x 50', 18 px to the foot,
+       same way up as the trade show hall. Booths are drawn by the site, not here. -->
+  <path d="M1158 144H762V1044H1158V986M1158 874V311M1158 198V144" fill="none" stroke="#000" stroke-width="7"/>
+  <g fill="none" stroke="#000" stroke-width="3">
+    <path d="M1158 198H1214A56 56 0 0 1 1158 254.500M1158 311H1214A56 56 0 0 0 1158 254.500"/>
+    <path d="M1158 874H1214A56 56 0 0 1 1158 930M1158 986H1214A56 56 0 0 0 1158 930"/>
+  </g>
+  <text x="1032" y="594" font-size="28" text-anchor="middle" transform="rotate(-90 1032 594)" letter-spacing="2">ERIN MILLS ROOM</text>
+  <text x="1300" y="585" font-size="24">LOBBY</text>
+  <text x="1300" y="618" font-size="24">VISTA SALON ACROSS</text>
+</svg>

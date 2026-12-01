@@ -124,6 +124,24 @@ export function defaultSurfaceId(surfaces: FloorPlanSurface[]): string | null {
 }
 
 /**
+ * The surfaces to offer once some things are being left out. A surface whose
+ * every placement is hidden goes with them: an empty room on the map says that
+ * something is coming. One that never had anything placed on it stays.
+ */
+export function surfacesToShow(
+  surfaces: FloorPlanSurface[],
+  placements: Map<string, string>,
+  hiddenIds: Set<string>
+): FloorPlanSurface[] {
+  const showing = new Set<string>();
+  const hiding = new Set<string>();
+  for (const [entityId, surfaceId] of placements) {
+    (hiddenIds.has(entityId) ? hiding : showing).add(surfaceId);
+  }
+  return surfaces.filter((s) => showing.has(s.id) || !hiding.has(s.id));
+}
+
+/**
  * Where a thing sits, once containment is taken into account.
  *
  * `viaEntityId` is whose x/y to draw with — itself when directly placed, or the

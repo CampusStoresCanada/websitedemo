@@ -69,6 +69,7 @@ export const RELATIONSHIPS: Relationship[] = [
   { role: "about", label: "About", verb: "about", hasQuantity: false, hint: "Comms, emails, notices tied to this." },
   { role: "requires", label: "Requires", verb: "requires", hasQuantity: false, targetHint: "policy", hint: "A policy (terms/waiver) anyone holding this must accept before they're complete." },
   { role: "requires_ownership_of", label: "Requires ownership of", verb: "requires ownership of", hasQuantity: false, hint: "The buying org must already hold one of this kind (e.g. a booth) before this can be bought on its own." },
+  { role: "opens_after", label: "Opens after", verb: "opens after", hasQuantity: false, targetHint: "booth", hint: "Stays off sale, and off every public page, until every one of these is taken. Then it goes on sale by itself, once." },
 ];
 
 export const RELATIONSHIP_BY_ROLE: Record<string, Relationship> = Object.fromEntries(

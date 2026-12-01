@@ -5,7 +5,7 @@ import { addOfferToCart } from "@/lib/actions/conference-commerce";
 import { createProspectiveBoothCheckout } from "@/lib/actions/prospective-booth-checkout";
 import { dispatchConferenceCartUpdated } from "@/lib/conference/cart-events";
 import { formatCents } from "@/lib/utils";
-import type { FloorPlanBooth } from "@/lib/actions/conference-entities";
+import type { FloorPlanBooth, FloorPlanSurface } from "@/lib/actions/conference-entities";
 import { PROVINCES } from "@/lib/constants/provinces";
 
 const VIEW_W = 1000;
@@ -362,7 +362,8 @@ export default function FloorPlanViewer({
   conferenceEdition,
   organizationId,
   floorPlanUrl,
-  booths,
+  surfaces = [],
+  booths: allBooths,
   myCartOfferIds = new Set(),
   membershipGate = null,
   sponsorshipAnchorId,
@@ -371,7 +372,10 @@ export default function FloorPlanViewer({
   conferenceYear: string;
   conferenceEdition: string;
   organizationId: string | null;
+  /** The picture behind a conference with a single map. */
   floorPlanUrl: string;
+  /** One map per surface. With several, the reader picks which room to look at. */
+  surfaces?: FloorPlanSurface[];
   booths: FloorPlanBooth[];
   myCartOfferIds?: Set<string>;
   membershipGate?: MembershipGate | null;
@@ -388,7 +392,17 @@ export default function FloorPlanViewer({
   const didPanRef  = useRef(false);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const placed = booths.filter(b => b.x != null && b.y != null && b.w != null && b.h != null);
+  const [surfaceId, setSurfaceId] = useState<string | null>(surfaces[0]?.id ?? null);
+  const surface = surfaces.find(s => s.id === surfaceId) ?? surfaces[0] ?? null;
+  // With one room the conference's own picture is the one an admin replaces.
+  const backgroundUrl = surfaces.length > 1 ? surface?.imageUrl ?? null : floorPlanUrl;
+
+  // Each booth's x/y is a fraction of its own surface's picture, so a booth from
+  // another room drawn here would land on top of one that is really in this one.
+  const placed = allBooths.filter(b =>
+    b.x != null && b.y != null && b.w != null && b.h != null &&
+    (surface == null || b.surfaceId == null || b.surfaceId === surface.id)
+  );
 
   const fit    = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
   const zoomBy = (f: number) => {
@@ -417,7 +431,7 @@ export default function FloorPlanViewer({
   const onPanUp = () => { panRef.current = null; };
 
   // Only show the "Connected Sponsor" legend swatch if any booth is flagged that way.
-  const hasConnected = booths.some(b => b.color != null);
+  const hasConnected = allBooths.some(b => b.color != null);
 
   // Convert the modal booth's SVG-unit centre to container-% for card placement.
   // Recomputes on every render so the card tracks the booth while panning/zooming.
@@ -439,7 +453,7 @@ export default function FloorPlanViewer({
   // Does this org already hold or have in cart any OTHER booth? Drives the
   // "extra booths don't add meeting time" reassurance note in the popup.
   const alreadyHasAnotherBooth = modalBooth
-    ? booths.some(
+    ? allBooths.some(
         b =>
           b.id !== modalBooth.id &&
           (myCartOfferIds.has(b.id) || (!!organizationId && b.soldOrg?.id === organizationId))
@@ -449,13 +463,34 @@ export default function FloorPlanViewer({
   return (
     <div className="space-y-3">
       {/* hidden img to derive aspect ratio */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={floorPlanUrl} alt="" className="hidden"
-        onLoad={e => {
-          const img = e.currentTarget;
-          if (img.naturalWidth > 0) setVbH((VIEW_W * img.naturalHeight) / img.naturalWidth);
-        }}
-      />
+      {backgroundUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={backgroundUrl} alt="" className="hidden"
+          onLoad={e => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0) setVbH((VIEW_W * img.naturalHeight) / img.naturalWidth);
+          }}
+        />
+      ) : null}
+
+      {surfaces.length > 1 && (
+        <div className="flex flex-wrap gap-2">
+          {surfaces.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => { setSurfaceId(s.id); setModal(null); fit(); }}
+              className={`rounded-full px-3 py-1.5 text-sm font-medium ${
+                s.id === surface?.id
+                  ? "bg-[#163D6D] text-white"
+                  : "border border-gray-300 text-gray-700 hover:border-gray-400"
+              }`}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* legend */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-500">
@@ -536,9 +571,11 @@ export default function FloorPlanViewer({
           {/* background — click to dismiss card */}
           <rect x={0} y={0} width={VIEW_W} height={vbH} fill="white"
             onClick={() => setModal(null)} />
-          <image href={floorPlanUrl} x={0} y={0} width={VIEW_W} height={vbH}
-            preserveAspectRatio="none"
-            onClick={() => setModal(null)} />
+          {backgroundUrl ? (
+            <image href={backgroundUrl} x={0} y={0} width={VIEW_W} height={vbH}
+              preserveAspectRatio="none"
+              onClick={() => setModal(null)} />
+          ) : null}
 
           {placed.map(b => {
             const x   = (b.x as number) * VIEW_W;

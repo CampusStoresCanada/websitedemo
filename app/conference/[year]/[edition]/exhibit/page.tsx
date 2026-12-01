@@ -74,7 +74,7 @@ export default async function ExhibitPage({
   // (ExhibitCheckoutForm) — exactly backwards, since that's the moment the
   // map matters most. Same fix as the conference hub's exhibitor path.
   const floorResult = await getFloorPlanForVisitor(conference.id);
-  const floorPlan: { floorPlanUrl: string | null; booths: import("@/lib/actions/conference-entities").FloorPlanBooth[] } | null =
+  const floorPlan: import("@/lib/actions/conference-entities").ConferenceFloorPlan | null =
     floorResult.success ? floorResult.data : null;
 
   const showFloorPlanFallback = Boolean(floorPlan?.floorPlanUrl) && (floorPlan?.booths.length ?? 0) > 0;
@@ -120,6 +120,7 @@ export default async function ExhibitPage({
             conferenceEdition={edition}
             organizationId={null}
             floorPlanUrl={floorPlan!.floorPlanUrl!}
+            surfaces={floorPlan!.surfaces}
             booths={floorPlan!.booths}
           />
         </div>

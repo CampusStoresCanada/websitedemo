@@ -10,10 +10,13 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { listDirectoryContacts } from "@/lib/contacts/directory";
 import {
+  PLACEMENT_ROLE,
   resolvePlacements,
   resolveSurfaces,
   defaultSurfaceId,
+  surfacesToShow,
 } from "@/lib/conference/floor-surfaces";
+import { loadWaitingToOpen } from "@/lib/conference/sales-open";
 import {
   COMPLETENESS_ORG_COLUMNS,
   computeOrgCompleteness,
@@ -93,7 +96,7 @@ export async function loadSurfacesForPublication(
   conferenceId: string,
 ): Promise<SurfaceForPublication[]> {
   const db = createAdminClient();
-  const [{ data: entities }, { data: conf }] = await Promise.all([
+  const [{ data: entities }, { data: conf }, { data: refs }, waiting] = await Promise.all([
     db
       .from("conference_entities")
       .select("id, name, attributes")
@@ -104,8 +107,15 @@ export async function loadSurfacesForPublication(
       .select("floor_plan_url")
       .eq("id", conferenceId)
       .maybeSingle(),
+    db
+      .from("conference_entity_refs")
+      .select("from_entity_id, to_entity_id, role")
+      .eq("conference_id", conferenceId)
+      .eq("role", PLACEMENT_ROLE),
+    loadWaitingToOpen(conferenceId),
   ]);
-  return resolveSurfaces(entities ?? [], conf?.floor_plan_url ?? null);
+  const surfaces = resolveSurfaces(entities ?? [], conf?.floor_plan_url ?? null);
+  return surfacesToShow(surfaces, resolvePlacements(refs ?? [], surfaces), waiting);
 }
 
 /**
@@ -304,7 +314,7 @@ export async function loadPlacementsForPublication(
   surfaces: SurfaceForPublication[],
 ): Promise<PlacedThing[]> {
   const db = createAdminClient();
-  const [{ data: booths }, { data: refs }, { data: balances }] =
+  const [{ data: booths }, { data: refs }, { data: balances }, waiting] =
     await Promise.all([
       db
         .from("conference_entities")
@@ -319,6 +329,7 @@ export async function loadPlacementsForPublication(
         .from("entity_balances")
         .select("entity_id, organizations(name)")
         .eq("conference_id", conferenceId),
+      loadWaitingToOpen(conferenceId),
     ]);
 
   const bySurface = resolvePlacements(refs ?? [], surfaces);
@@ -335,7 +346,7 @@ export async function loadPlacementsForPublication(
 
   const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 
-  return (booths ?? []).flatMap((b): PlacedThing[] => {
+  return (booths ?? []).filter((b) => !waiting.has(b.id)).flatMap((b): PlacedThing[] => {
     const a = (b.attributes ?? {}) as Record<string, unknown>;
     const x = num(a.x);
     const y = num(a.y);

@@ -5,6 +5,7 @@ import {
   resolvePlacements,
   resolvePlacementsWithInheritance,
   resolveSurfaces,
+  surfacesToShow,
 } from "../floor-surfaces";
 
 const LEGACY = "https://cdn.test/floor_plan.svg";
@@ -173,5 +174,26 @@ describe("resolvePlacementsWithInheritance", () => {
     // trade show floor would be worse than admitting we don't know.
     const r = resolvePlacementsWithInheritance([contains("unplaced-parent", "venue-1")], surfaces);
     expect(r.has("venue-1")).toBe(false);
+  });
+});
+
+describe("surfacesToShow", () => {
+  const surfaces = resolveSurfaces(
+    [hall, { id: "erin", name: "Erin Mills Room", attributes: { level: 1 } }, { id: "bare", name: "Not laid out yet", attributes: { level: 2 } }],
+    null
+  );
+  const placements = new Map([["100", "hall-1"], ["E01", "erin"], ["E02", "erin"]]);
+  const names = (hidden: string[]) => surfacesToShow(surfaces, placements, new Set(hidden)).map((s) => s.id);
+
+  it("drops a room when everything in it is hidden", () => {
+    expect(names(["E01", "E02"])).toEqual(["hall-1", "bare"]);
+  });
+
+  it("keeps it once one thing in it shows", () => {
+    expect(names(["E02"])).toEqual(["hall-1", "erin", "bare"]);
+  });
+
+  it("changes nothing when nothing is hidden", () => {
+    expect(names([])).toEqual(["hall-1", "erin", "bare"]);
   });
 });

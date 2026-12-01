@@ -618,9 +618,9 @@ export default function FloorPlanManager({
 
   return (
     <div className="space-y-4">
-      {floorPlanUrl ? (
+      {backgroundUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={floorPlanUrl} alt="" className="hidden"
+        <img src={backgroundUrl} alt="" className="hidden"
           onLoad={e => {
             const img = e.currentTarget;
             if (img.naturalWidth > 0) setVbH((VIEW_W * img.naturalHeight) / img.naturalWidth);

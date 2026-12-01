@@ -5,8 +5,10 @@ import {
   defaultSurfaceId,
   resolvePlacements,
   resolveSurfaces,
+  surfacesToShow,
   type FloorPlanSurface,
 } from "./floor-surfaces";
+import { loadWaitingToOpen } from "./sales-open";
 
 /**
  * The map a member uses to find something at the conference.
@@ -67,7 +69,7 @@ const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 
 export async function loadMemberMap(conferenceId: string): Promise<MemberMap> {
   const db = createAdminClient();
-  const [{ data: surfaceRows }, { data: conf }, { data: entities }, { data: refs }, { data: balances }] =
+  const [{ data: surfaceRows }, { data: conf }, { data: entities }, { data: refs }, { data: balances }, waiting] =
     await Promise.all([
       db.from("conference_entities").select("id, name, attributes")
         .eq("conference_id", conferenceId).eq("kind", "floorplan"),
@@ -79,12 +81,14 @@ export async function loadMemberMap(conferenceId: string): Promise<MemberMap> {
       db.from("entity_balances")
         .select("entity_id, organization_id, organizations(name, slug, company_description, primary_category, is_test)")
         .eq("conference_id", conferenceId),
+      loadWaitingToOpen(conferenceId),
     ]);
 
-  const surfaces = resolveSurfaces(surfaceRows ?? [], conf?.floor_plan_url ?? null);
-  if (surfaces.length === 0) return { surfaces: [], things: [] };
+  const allSurfaces = resolveSurfaces(surfaceRows ?? [], conf?.floor_plan_url ?? null);
+  if (allSurfaces.length === 0) return { surfaces: [], things: [] };
 
-  const bySurface = resolvePlacements(refs ?? [], surfaces);
+  const bySurface = resolvePlacements(refs ?? [], allSurfaces);
+  const surfaces = surfacesToShow(allSurfaces, bySurface, waiting);
   const fallback = defaultSurfaceId(surfaces);
 
   type OrgHere = {
@@ -151,6 +155,7 @@ export async function loadMemberMap(conferenceId: string): Promise<MemberMap> {
 
   const things: MappedThing[] = [];
   for (const e of entities ?? []) {
+    if (waiting.has(e.id)) continue;
     const a = (e.attributes ?? {}) as Record<string, unknown>;
     const x = num(a.x), y = num(a.y), w = num(a.w), h = num(a.h);
     // No coordinates means not on the map. Not an error — most entities in a

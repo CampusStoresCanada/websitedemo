@@ -534,6 +534,7 @@ export default async function ConferenceEditionHubPage({
                         conferenceEdition={edition}
                         organizationId={null}
                         floorPlanUrl={anonymousFloorPlan.floorPlanUrl}
+                        surfaces={anonymousFloorPlan.surfaces}
                         booths={anonymousFloorPlan.booths}
                         sponsorshipAnchorId="find-your-level"
                       />

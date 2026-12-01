@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSpotlightExcluded } from "@/lib/membership/spotlight-exclusions";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
+import { loadWaitingToOpen } from "@/lib/conference/sales-open";
 import type { HomeConferencePin } from "@/lib/homepage";
 import type { ViewerContext } from "@/lib/visibility/viewer";
 import { getMemberSupplierData } from "@/lib/actions/member-suppliers";
@@ -95,12 +96,15 @@ export async function fetchConferenceStartingPrices(
  * "booths available" is the honest, always-populated number.
  */
 export async function fetchBoothCount(db: ReturnType<typeof createAdminClient>, conferenceId: string): Promise<number> {
-  const { count } = await db
-    .from("conference_entities")
-    .select("id", { count: "exact", head: true })
-    .eq("conference_id", conferenceId)
-    .eq("kind", "booth");
-  return count ?? 0;
+  const [{ data }, waiting] = await Promise.all([
+    db
+      .from("conference_entities")
+      .select("id")
+      .eq("conference_id", conferenceId)
+      .eq("kind", "booth"),
+    loadWaitingToOpen(conferenceId),
+  ]);
+  return (data ?? []).filter((b) => !waiting.has(b.id)).length;
 }
 
 /**

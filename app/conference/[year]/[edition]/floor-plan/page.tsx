@@ -143,6 +143,7 @@ export default async function ConferenceFloorPlanPage({
           conferenceEdition={edition}
           organizationId={selectedOrg?.id ?? null}
           floorPlanUrl={floorResult.data.floorPlanUrl}
+          surfaces={floorResult.data.surfaces}
           booths={floorResult.data.booths}
           myCartOfferIds={myCartOfferIds}
           membershipGate={membershipGate}

@@ -1,6 +1,7 @@
 "use server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { loadWaitingToOpen } from "@/lib/conference/sales-open";
 
 // ---------------------------------------------------------------------------
 // Active conference lookup + live booth-tier availability
@@ -53,10 +54,11 @@ export type BoothTierAvailability = { priceCents: number; total: number; remaini
  */
 export async function getBoothTierAvailability(conferenceId: string): Promise<BoothTierAvailability[]> {
   const db = createAdminClient();
-  const [{ data: boothRows }, { data: purchases }] = await Promise.all([
+  const [{ data: boothRows }, { data: purchases }, waiting] = await Promise.all([
     db.from("conference_entities").select("id, price_cents")
       .eq("conference_id", conferenceId).eq("kind", "booth"),
     db.from("entity_purchases").select("offer_entity_id").eq("conference_id", conferenceId),
+    loadWaitingToOpen(conferenceId),
   ]);
 
   const claimedIds = new Set((purchases ?? []).map((p) => p.offer_entity_id).filter(Boolean));
@@ -64,7 +66,7 @@ export async function getBoothTierAvailability(conferenceId: string): Promise<Bo
   const remaining = new Map<number, number>();
 
   for (const b of boothRows ?? []) {
-    if (b.price_cents == null) continue;
+    if (b.price_cents == null || waiting.has(b.id)) continue;
     totals.set(b.price_cents, (totals.get(b.price_cents) ?? 0) + 1);
     if (!claimedIds.has(b.id)) {
       remaining.set(b.price_cents, (remaining.get(b.price_cents) ?? 0) + 1);

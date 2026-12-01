@@ -2,7 +2,8 @@
 
 import { requireAdmin, requireAuthenticated, requireOrgCommerceAccess, canManageOrganization, isGlobalAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { LEGACY_SURFACE_ID, PLACEMENT_ROLE, defaultSurfaceId, resolvePlacements, resolveSurfaces, type FloorPlanSurface } from "@/lib/conference/floor-surfaces";
+import { LEGACY_SURFACE_ID, PLACEMENT_ROLE, defaultSurfaceId, resolvePlacements, resolveSurfaces, surfacesToShow, type FloorPlanSurface } from "@/lib/conference/floor-surfaces";
+import { loadWaitingToOpen } from "@/lib/conference/sales-open";
 import { indexById, openQuestions, effectiveRefs } from "@/lib/conference/entity-graph";
 import { wouldCycleIncludes } from "@/lib/conference/entity-graph";
 import { RELATIONSHIP_BY_ROLE } from "@/lib/conference/entity-kinds";
@@ -750,10 +751,17 @@ export async function getConfirmedExhibitors(conferenceId: string): Promise<Conf
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function _loadFloorPlan(conferenceId: string): Promise<Result<ConferenceFloorPlan>> {
+/**
+ * `includeWaiting` is the admin's view: booths waiting on a sell-out are drawn
+ * for the person placing them and left out for everyone else.
+ */
+async function _loadFloorPlan(
+  conferenceId: string,
+  { includeWaiting = false }: { includeWaiting?: boolean } = {}
+): Promise<Result<ConferenceFloorPlan>> {
   const db = createAdminClient();
   const now = new Date().toISOString();
-  const [boothsRes, salesRes, cartRes, pendingOrderRes, prospectRes, confRes, refsRes, surfaceRes] = await Promise.all([
+  const [boothsRes, salesRes, cartRes, pendingOrderRes, prospectRes, confRes, refsRes, surfaceRes, waiting] = await Promise.all([
     db.from("conference_entities").select("id, name, is_for_sale, price_cents, attributes").eq("conference_id", conferenceId).eq("kind", "booth"),
     // Sold: entity_balances tells us which org holds each booth (1 row per purchase → entity).
     db.from("entity_balances")
@@ -796,6 +804,7 @@ async function _loadFloorPlan(conferenceId: string): Promise<Result<ConferenceFl
     // The surfaces themselves.
     db.from("conference_entities").select("id, name, attributes")
       .eq("conference_id", conferenceId).eq("kind", "floorplan"),
+    includeWaiting ? Promise.resolve(new Set<string>()) : loadWaitingToOpen(conferenceId),
   ]);
   if (boothsRes.error) return { success: false, error: boothsRes.error.message };
 
@@ -876,11 +885,12 @@ async function _loadFloorPlan(conferenceId: string): Promise<Result<ConferenceFl
   // can be tested without a database. Booth sales are live on the legacy column,
   // so those rules are load-bearing.
   const legacyUrl = confRes.data?.floor_plan_url ?? null;
-  const surfaces = resolveSurfaces(surfaceRes.data ?? [], legacyUrl);
-  const surfaceByBoothId = resolvePlacements(refsRes.data ?? [], surfaces);
+  const allSurfaces = resolveSurfaces(surfaceRes.data ?? [], legacyUrl);
+  const surfaceByBoothId = resolvePlacements(refsRes.data ?? [], allSurfaces);
+  const surfaces = surfacesToShow(allSurfaces, surfaceByBoothId, waiting);
   const fallbackSurfaceId = defaultSurfaceId(surfaces);
 
-  const booths: FloorPlanBooth[] = (boothsRes.data ?? []).map((b) => {
+  const booths: FloorPlanBooth[] = (boothsRes.data ?? []).filter((b) => !waiting.has(b.id)).map((b) => {
     const a = (b.attributes ?? {}) as Record<string, unknown>;
     const isSold = soldOrgByEntity.has(b.id);
     const reservedInfo = reservedByEntity.get(b.id);
@@ -898,7 +908,7 @@ async function _loadFloorPlan(conferenceId: string): Promise<Result<ConferenceFl
 export async function getConferenceFloorPlan(conferenceId: string): Promise<Result<ConferenceFloorPlan>> {
   const auth = await requireAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
-  return _loadFloorPlan(conferenceId);
+  return _loadFloorPlan(conferenceId, { includeWaiting: true });
 }
 
 /**
