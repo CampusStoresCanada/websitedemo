@@ -49,12 +49,14 @@ begin
     raise exception 'SEAT_WAS_SWITCHED_TO_CANCOLL';
   end if;
 
+  -- Only a schedule that has been activated counts. A draft is regenerated
+  -- before it is published, and would otherwise hold every delegate in place.
   if exists (
     select 1 from public.schedules sc
     join public.scheduler_runs sr on sr.id = sc.scheduler_run_id
-    where sr.conference_id = p_conference_id and v_seat.id = any(sc.delegate_seat_ids)
-  ) or exists (
-    select 1 from public.schedules where exhibitor_seat_id = v_seat.id
+    where sr.conference_id = p_conference_id
+      and sr.activated_at is not null
+      and (v_seat.id = any(sc.delegate_seat_ids) or sc.exhibitor_seat_id = v_seat.id)
   ) then
     raise exception 'SEAT_IS_ON_A_SCHEDULE';
   end if;
