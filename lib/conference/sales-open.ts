@@ -220,6 +220,18 @@ export async function runScheduledSalesOpen(): Promise<SalesOpenRunResult> {
     return result;
   }
 
+  // A date never opens something waiting on a sell-out, whatever window it was
+  // given. If we cannot tell what is waiting, open nothing until we can.
+  const { data: waitingRefs, error: waitingError } = await db
+    .from("conference_entity_refs")
+    .select("from_entity_id")
+    .eq("role", OPENS_AFTER_ROLE);
+  if (waitingError) {
+    console.error("[conference-sales-open] waiting read failed:", waitingError.message);
+    return result;
+  }
+  const waitingIds = [...new Set((waitingRefs ?? []).map((r) => r.from_entity_id))];
+
   for (const conf of conferences ?? []) {
     const windows: { key: "member" | "vendor"; openAt: string | null }[] = [
       { key: "member", openAt: conf.registration_open_at },
@@ -231,13 +243,14 @@ export async function runScheduledSalesOpen(): Promise<SalesOpenRunResult> {
       if (!openAt || openAt > now) continue;
       touched = true;
 
-      const { data: opened, error: flipError } = await db
+      let flip = db
         .from("conference_entities")
         .update({ is_for_sale: true })
         .eq("conference_id", conf.id)
         .eq("sales_window", key)
-        .eq("is_for_sale", false)
-        .select("id");
+        .eq("is_for_sale", false);
+      if (waitingIds.length > 0) flip = flip.not("id", "in", `(${waitingIds.join(",")})`);
+      const { data: opened, error: flipError } = await flip.select("id");
 
       if (flipError) {
         console.error(`[conference-sales-open] ${key} flip failed for ${conf.id}:`, flipError.message);

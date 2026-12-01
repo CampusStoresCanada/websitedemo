@@ -17,6 +17,11 @@ function from(table: string) {
     update: (p: Row) => { op = "update"; patch = p; return q; },
     delete: () => { op = "delete"; return q; },
     eq: (c: string, v: unknown) => { rows = rows.filter((r) => r[c] === v); return q; },
+    not: (c: string, _op: string, list: string) => {
+      const out = list.slice(1, -1).split(",");
+      rows = rows.filter((r) => !out.includes(String(r[c])));
+      return q;
+    },
     in: (c: string, v: unknown[]) => { rows = rows.filter((r) => v.includes(r[c])); return q; },
     then: (done: (r: { data: Row[] | null; error: { message: string } | null }) => unknown) => {
       if (failing.has(table)) return done({ data: null, error: { message: `${table} is down` } });
@@ -102,6 +107,14 @@ describe("opens after a sell-out", () => {
       expect(onSale("E01")).toBe(false);
     }
   );
+
+  it("is not opened by a sales window that is already open", async () => {
+    tables.conference_instances[0].booth_sales_general_open_at = "2026-08-12T16:00:00Z";
+    tables.conference_entities.find((e) => e.id === "E01")!.sales_window = "vendor";
+    tables.conference_entities.push({ ...booth("402", false), sales_window: "vendor" });
+    expect((await runScheduledSalesOpen()).vendorOpened).toBe(1);
+    expect([onSale("E01"), onSale("402")]).toEqual([false, true]);
+  });
 
   it("shows one sold privately while the rest still wait", async () => {
     sell("E01");
