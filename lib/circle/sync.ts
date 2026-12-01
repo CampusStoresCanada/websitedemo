@@ -7,6 +7,7 @@ import { getIntegrationConfig } from "@/lib/policy/engine";
 import { isCircleConfigured, getAccessGroupIds, circleAccessGroupForOrgType } from "./config";
 import { getCircleClient } from "./client";
 import { executeCircleSyncOperation } from "./operations";
+import { nameFromCircle } from "./incoming-name";
 import type { CircleMember, CircleSyncOperation, CircleSyncQueueItem } from "./types";
 import type { Json } from "@/lib/database.types";
 import { hasNonMemberTag } from "@/lib/contacts/tags";
@@ -338,11 +339,12 @@ export async function sweepInboundFromCircle(): Promise<{
     // time is newer than this contact's own updated_at (whole-row heuristic,
     // see plan notes). Catches anything a webhook missed.
     let nameUpdate: { name: string } | null = null;
-    if (member.name && member.name !== contact.name) {
+    const circleName = nameFromCircle(member.name);
+    if (circleName && circleName !== contact.name) {
       const circleEventAt = member.updated_at ? new Date(member.updated_at) : null;
       const oursUpdatedAt = contact.updated_at ? new Date(contact.updated_at) : new Date(0);
       if (circleEventAt && circleEventAt > oursUpdatedAt) {
-        nameUpdate = { name: member.name };
+        nameUpdate = { name: circleName };
       }
     }
 

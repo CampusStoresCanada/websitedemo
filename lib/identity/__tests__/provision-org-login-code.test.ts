@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   findUserByEmail: vi.fn(),
   sendEmail: vi.fn(),
   accountInviteEmail: vi.fn(),
+  enqueueCircleSync: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdminClient }));
@@ -24,7 +25,7 @@ vi.mock("@/lib/identity/lifecycle", () => ({
   ensurePersonForUser: vi.fn(),
   linkUserToPerson: vi.fn(),
 }));
-vi.mock("@/lib/circle/sync", () => ({ enqueueCircleSync: vi.fn() }));
+vi.mock("@/lib/circle/sync", () => ({ enqueueCircleSync: mocks.enqueueCircleSync }));
 vi.mock("@/lib/circle/config", () => ({
   getAccessGroupIds: vi.fn(() => ({})),
   circleAccessGroupForOrgType: vi.fn(() => null),
@@ -93,6 +94,17 @@ describe("provisionOrgLogin for a new account", () => {
     await provisionOrgLogin(BASE);
     expect(auth.admin.createUser).toHaveBeenCalledWith(
       expect.objectContaining({ user_metadata: { display_name: "Lisa Prkusic" } })
+    );
+  });
+
+  it("gives Circle the person's name, never their address", async () => {
+    fakeDb();
+    await provisionOrgLogin(BASE);
+    expect(mocks.enqueueCircleSync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "link_member",
+        payload: { email: "lprkusic@mhc.ab.ca", name: "Lisa Prkusic" },
+      })
     );
   });
 

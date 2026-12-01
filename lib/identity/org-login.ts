@@ -178,7 +178,9 @@ export async function provisionOrgLogin(params: {
       operation: "link_member",
       entityType: "contact",
       entityId: circleEntityId,
-      payload: { email: normalizedEmail, name: normalizedEmail },
+      // ⛔ The person's name, not their address. Creating an account Circle
+      // already has renames it, and the nightly sweep copies that name back.
+      payload: { email: normalizedEmail, name: displayName ?? normalizedEmail },
       orgId,
       idempotencyKey: `invite-link:${circleEntityId}`,
     });

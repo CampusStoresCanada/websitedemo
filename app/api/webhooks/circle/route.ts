@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { enqueueCircleSync } from "@/lib/circle/sync";
+import { nameFromCircle } from "@/lib/circle/incoming-name";
 
 export const dynamic = "force-dynamic";
 
@@ -136,7 +137,7 @@ async function handleMemberUpdated(data: Record<string, unknown>): Promise<void>
   // timestamp exists, so we use the whole-row contacts.updated_at as a
   // deliberately simple heuristic (see plan notes) against Circle's event
   // time if present, falling back to webhook-receipt time otherwise.
-  const incomingName = typeof data.name === "string" ? data.name : null;
+  const incomingName = nameFromCircle(data.name);
   let nameUpdate: { name: string } | null = null;
 
   if (incomingName) {
