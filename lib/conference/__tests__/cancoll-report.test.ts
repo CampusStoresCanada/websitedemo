@@ -109,9 +109,10 @@ describe("cancollReportCsv", () => {
 });
 
 /**
- * MOU 5.6: a paid registration switched to CANCOLL is a Supported Registration
- * from the date its school is refunded. On 2026-12-01 ten schools had been
- * switched that morning and none refunded; the report called all ten refunded.
+ * A paid registration switched to CANCOLL keeps the date the school registered,
+ * and shows a refund only once it has been paid. On 2026-12-01 ten schools had
+ * been switched that morning and none refunded; the report called all ten
+ * refunded, and dated them the day of the switch.
  */
 describe("a paid seat switched to CANCOLL", () => {
   const OFFER = "offer-1";
@@ -140,13 +141,14 @@ describe("a paid seat switched to CANCOLL", () => {
     return billing!.rows;
   }
 
-  it("is not reported or billed until the school is refunded", async () => {
-    expect(await rowsWith({ refunded_at: null })).toEqual([]);
+  it("keeps the day the school registered, and no refund until one is paid", async () => {
+    const [r] = await rowsWith({ refunded_at: null });
+    expect(r).toMatchObject({ confirmedAt: "2026-10-30T19:02:00Z", refund: null });
   });
 
-  it("is confirmed, and shown as refunded, on the day of the refund", async () => {
+  it("shows the refund on the day it was paid", async () => {
     const [r] = await rowsWith({ refunded_at: "2027-01-05T15:00:00Z" });
-    expect(r.confirmedAt).toBe("2027-01-05T15:00:00Z");
+    expect(r.confirmedAt).toBe("2026-10-30T19:02:00Z");
     expect(r.refund).toEqual({ cents: 33787, at: "2027-01-05T15:00:00Z" });
   });
 

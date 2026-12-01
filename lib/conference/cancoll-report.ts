@@ -11,10 +11,11 @@ import { isFundedOffer } from "@/lib/conference/entity-pricing";
  * with an invoice can never list different registrations from the invoice.
  *
  * A Supported Registration is a seat on the CANCOLL-funded offer, read through
- * loadSeatHoldings. "Confirmed" is when the seat was issued. A paid seat
- * switched over under 5.5 becomes one on the date its school is REFUNDED (5.6),
- * not the date staff switched it: until then it is not reported or billed, and
- * never reported as refunded. Test organizations never appear.
+ * loadSeatHoldings. "Confirmed" is when the seat was issued, the day the school
+ * registered. That holds for a paid seat switched over later: it keeps the date
+ * it was really registered, never the date staff switched it (Stephen,
+ * 2026-12-01, for the ten switched that morning). Its refund shows only once it
+ * has been paid. Test organizations never appear.
  */
 
 export type CancollRegistration = {
@@ -203,8 +204,6 @@ export async function loadCancollBilling(db: Db, conferenceId: string): Promise<
     if (!org || org.is_test) continue;
     const contact = seat.holderContactId ? contactById.get(seat.holderContactId) : undefined;
     const conversion = conversionBySeat.get(seat.seatId);
-    // Switched over but the school hasn't been paid back: not one yet (5.6).
-    if (conversion && !conversion.refunded_at) continue;
     const invoice = invoiceBySeat.get(seat.seatId);
     rows.push({
       seatId: seat.seatId,
@@ -214,7 +213,7 @@ export async function loadCancollBilling(db: Db, conferenceId: string): Promise<
       institution: org.name,
       delegateName: (seat.holderName ?? contact?.name)?.replace(/\s+/g, " ").trim() || null,
       positionTitle: contact?.role_title ?? null,
-      confirmedAt: conversion?.refunded_at ?? seat.seatedAt ?? new Date(0).toISOString(),
+      confirmedAt: seat.seatedAt ?? new Date(0).toISOString(),
       invoiceId: invoice?.id ?? null,
       invoiceNumber: invoice?.number ?? null,
       refund: conversion?.refunded_at ? { cents: conversion.refund_cents, at: conversion.refunded_at } : null,

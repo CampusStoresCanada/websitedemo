@@ -153,6 +153,16 @@ export async function getPartnershipRateCents(): Promise<number> {
 }
 
 /**
+ * CSC's own tax registration (the GST/HST number) as Stripe holds it, to print
+ * on an invoice that charges tax. Stripe does not add it to an invoice made
+ * through the API unless it is asked to.
+ */
+export async function accountTaxIds(): Promise<string[]> {
+  const { data } = await stripe.taxIds.list({ limit: 10 });
+  return data.filter((t) => t.type === "ca_gst_hst").map((t) => t.id);
+}
+
+/**
  * When a sent invoice falls due: 30 days from when it goes out, or a date CSC
  * agreed to instead (Kivuto, 2026-11: invoiced in November, due January 1,
  * when their fiscal year opens).

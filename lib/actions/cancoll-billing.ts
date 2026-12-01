@@ -23,7 +23,8 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { stripe } from "@/lib/stripe/client";
-import { ensureStripeCustomer, finalizeAndSendInvoice, stripeDueTerms } from "@/lib/stripe/billing";
+import { accountTaxIds, ensureStripeCustomer, finalizeAndSendInvoice, stripeDueTerms } from "@/lib/stripe/billing";
+import { stripeAccountDay } from "@/lib/quickbooks/fiscal";
 import { sendTransactional } from "@/lib/comms/send";
 import { formatMemberFacingDate } from "@/lib/comms/format";
 import { logAuditEventSafe } from "@/lib/ops/audit";
@@ -142,6 +143,7 @@ export async function issueCancollInvoice(params: {
   let stripeCustomerId: string;
   try {
     stripeCustomerId = await ensureStripeCustomer(cancoll.id);
+    const ownTaxIds = await accountTaxIds();
     // ⛔ Invoice first, then items attached to it, as the conference invoice
     // path does: loose items would sweep in anything else pending.
     const created = await stripe.invoices.create({
@@ -149,6 +151,8 @@ export async function issueCancollInvoice(params: {
       collection_method: "send_invoice",
       ...stripeDueTerms(),
       currency: "cad",
+      // CANCOLL is charged HST, so its invoice carries our number.
+      ...(ownTaxIds.length > 0 ? { account_tax_ids: ownTaxIds } : {}),
       metadata: { org_id: cancoll.id, cancoll_conference_id: params.conferenceId },
     });
     if (!created.id) return { success: false, error: "Stripe did not return an invoice id." };
@@ -219,7 +223,7 @@ export async function issueCancollInvoice(params: {
   const reportRows = lines.map((r) => ({ ...r, invoiceId: invoice.id, invoiceNumber: issued.number ?? null }));
   const billedToDate = [...billing.rows.filter((r) => r.invoiceId), ...reportRows];
   const sent = await sendTransactional({
-    templateKey: "invoice_issued",
+    templateKey: "cancoll_invoice_issued",
     to: billing.invoiceTo,
     cc: billing.invoiceCc,
     variables: {
@@ -227,7 +231,7 @@ export async function issueCancollInvoice(params: {
       org_name: cancoll.name,
       invoice_description: `Supported Registrations for ${billing.conferenceName}, confirmed on or before ${formatMemberFacingDate(params.throughDate)}: ${lines.length} × ${formatCents(billing.unitCents)} plus tax. The registration report is attached.`,
       invoice_amount: formatCents(totalCents),
-      due_date: formatMemberFacingDate(issued.due_date ? new Date(issued.due_date * 1000).toISOString().slice(0, 10) : invoice.due_date),
+      due_date: formatMemberFacingDate(issued.due_date ? stripeAccountDay(new Date(issued.due_date * 1000)) : invoice.due_date),
       invoice_url: finalized.hostedInvoiceUrl ?? "",
     },
     attachments: [

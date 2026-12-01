@@ -74,6 +74,8 @@ export type TemplateKey =
   // Stripe's own invoice email, which reaches one address. See
   // finalizeAndSendInvoice in lib/stripe/billing.ts.
   | "invoice_issued"
+  // CANCOLL's invoice goes to its own people, who are not org admins here.
+  | "cancoll_invoice_issued"
   // User management
   | "org_user_invited"
   | "org_user_added_to_org"
