@@ -24,7 +24,7 @@ export default async function ConferenceFloorPlanPage({
   searchParams,
 }: {
   params: Promise<{ year: string; edition: string }>;
-  searchParams: Promise<{ org?: string }>;
+  searchParams: Promise<{ org?: string; find?: string }>;
 }) {
   const { year, edition } = await params;
   const query = await searchParams;
@@ -145,6 +145,7 @@ export default async function ConferenceFloorPlanPage({
           floorPlanUrl={floorResult.data.floorPlanUrl}
           surfaces={floorResult.data.surfaces}
           booths={floorResult.data.booths}
+          initialFind={query.find ?? ""}
           myCartOfferIds={myCartOfferIds}
           membershipGate={membershipGate}
         />

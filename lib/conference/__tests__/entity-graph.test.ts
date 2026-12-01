@@ -137,3 +137,29 @@ describe("structuredAttributes", () => {
     });
   });
 });
+
+describe("effectiveRefs: where a thing is", () => {
+  const type = thing({
+    id: "type", kind: "booth", name: "1",
+    refs: [ref("foyer", "Foyer", "venue", "where"), ref("hall", "Hall", "floorplan", "placed_on"), ref("chair", "Chair", "item", "includes", 2)],
+  });
+  const refsOf = (own: EntityRefView[]) => {
+    const inst = thing({ id: "inst", kind: "booth", name: "E01", refs: [ref("type", "1", "booth", "instance_of"), ...own] });
+    return effectiveRefs(inst, indexById([type, inst])).map((r) => `${r.role}:${r.toEntityId}`).sort();
+  };
+
+  it("takes its type's room and map when it says nothing", () => {
+    expect(refsOf([])).toEqual(["includes:chair", "placed_on:hall", "where:foyer"]);
+  });
+
+  it("is only where it says it is, and still gets what the type includes", () => {
+    expect(refsOf([ref("erin", "Erin Mills", "venue", "where"), ref("erin-map", "Erin Mills", "floorplan", "placed_on")]))
+      .toEqual(["includes:chair", "placed_on:erin-map", "where:erin"]);
+  });
+
+  it("adds to what the type includes rather than replacing it", () => {
+    expect(refsOf([ref("suite", "100", "suite", "includes", 1)])).toEqual(
+      ["includes:chair", "includes:suite", "placed_on:hall", "where:foyer"]
+    );
+  });
+});

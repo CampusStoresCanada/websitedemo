@@ -1125,7 +1125,9 @@ function ThingForm({
               </select>
             </label>
             <p className="text-[11px] text-gray-500">
-              {isForSale
+              {!isForSale && conns.some((c) => c.role === "opens_after" && c.target)
+                ? "Waiting on a sell-out (Opens after, above). It stays off every public page until then and goes on sale by itself, whatever this says. Tick \"For sale\" to open it now."
+                : isForSale
                 ? "Set here so the conference-sales-open cron knows this is already-on item belongs to; harmless once it's already for sale."
                 : "Not for sale yet — pick a window and the conference-sales-open cron will flip \"For sale\" on automatically at that scheduled time. Leave Manual to keep controlling it by hand."}
             </p>

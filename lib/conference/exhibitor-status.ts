@@ -16,6 +16,8 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { getActiveConferenceInstance } from "@/lib/actions/conference-availability";
+import { PLACEMENT_ROLE, resolvePlacements, resolveSurfaces, surfacesToShow } from "./floor-surfaces";
+import { loadWaitingToOpen } from "./sales-open";
 
 /** Public path to the conference mark used as the Exhibitor badge icon. */
 export const EXHIBITOR_BADGE_LOGO = "/logos/conference-2027-mark.svg";
@@ -32,7 +34,7 @@ export type ExhibitorStatus = {
    * falls back to `name`.
    */
   boothNumbers: string[];
-  /** Public floor plan for the conference these booths belong to. */
+  /** Public floor plan for the conference these booths belong to, opened on the first of them. */
   floorPlanHref: string;
 };
 
@@ -113,6 +115,10 @@ function resolveCurrent(rows: BalanceRow[]): ExhibitorStatus | null {
   chosen.conference.boothNumbers = [...new Set(chosen.conference.boothNumbers)].sort(
     compareBoothNumbers
   );
+  // Opens on the booth: with more than one room, the plain floor plan opens on
+  // whichever comes first, and the booth may not be in it.
+  const [first] = chosen.conference.boothNumbers;
+  if (first) chosen.conference.floorPlanHref += `?find=${encodeURIComponent(first)}`;
   return chosen.conference;
 }
 
@@ -159,6 +165,33 @@ export async function getExhibitorStatusByOrg(): Promise<Map<string, ExhibitorSt
     if (status) out.set(orgId, status);
   }
   return out;
+}
+
+/**
+ * Which room each of these booths is in, by booth id. Empty for a conference
+ * with one room: "Booth 402" says it all there, and naming the only room on
+ * every cart line and receipt is noise.
+ */
+export async function loadBoothRooms(conferenceId: string, boothIds: string[]): Promise<Map<string, string>> {
+  const rooms = new Map<string, string>();
+  if (boothIds.length === 0) return rooms;
+  const db = createAdminClient();
+  const [{ data: entities }, { data: refs }, waiting] = await Promise.all([
+    db.from("conference_entities").select("id, name, attributes").eq("conference_id", conferenceId).eq("kind", "floorplan"),
+    db.from("conference_entity_refs").select("from_entity_id, to_entity_id, role")
+      .eq("conference_id", conferenceId).eq("role", PLACEMENT_ROLE),
+    loadWaitingToOpen(conferenceId),
+  ]);
+  const all = resolveSurfaces(entities ?? [], null);
+  const placements = resolvePlacements(refs ?? [], all);
+  // A room nobody can see yet is not a room to tell apart from this one.
+  const showing = surfacesToShow(all, placements, waiting);
+  if (showing.length < 2) return rooms;
+  for (const id of boothIds) {
+    const room = showing.find((s) => s.id === placements.get(id));
+    if (room) rooms.set(id, room.name);
+  }
+  return rooms;
 }
 
 /**

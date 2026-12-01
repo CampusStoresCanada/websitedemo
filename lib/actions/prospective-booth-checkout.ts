@@ -1,5 +1,6 @@
 "use server";
 
+import { loadBoothRooms } from "@/lib/conference/exhibitor-status";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { stripe } from "@/lib/stripe/client";
 import { getPartnershipRateCents, applyProration } from "@/lib/stripe/billing";
@@ -209,6 +210,7 @@ export async function createProspectiveBoothCheckout(params: {
   const membershipCents = await priceProspectiveMembershipCents(conference.end_date);
   const totalCents = boothPriceCents + membershipCents;
   const membershipTaxRateId = await resolveMembershipStripeTaxRateId(db, province);
+  const room = isBooth ? (await loadBoothRooms(params.conferenceId, [booth.id])).get(booth.id) : undefined;
 
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
@@ -221,7 +223,7 @@ export async function createProspectiveBoothCheckout(params: {
         price_data: {
           currency: "cad",
           unit_amount: boothPriceCents,
-          product_data: { name: isBooth ? `Booth ${booth.name}` : booth.name },
+          product_data: { name: isBooth ? `Booth ${booth.name}${room ? `, ${room}` : ""}` : booth.name },
         },
         // Conference's rate, NOT the buyer's province — see above.
         tax_rates: [conference.stripe_tax_rate_id],

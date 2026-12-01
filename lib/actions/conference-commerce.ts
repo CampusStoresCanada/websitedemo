@@ -63,6 +63,7 @@ import {
 } from "../sponsorship/sponsorship-agreement";
 import { buildEntityGraph, ENTITY_SELECT } from "../conference/entity-rows";
 import { indexById } from "../conference/entity-graph";
+import { loadBoothRooms } from "../conference/exhibitor-status";
 import { findOverlappingRegistration } from "../conference/registration-overlap";
 import { mintRegistrationAttendeesFromOrder } from "../conference/registration-mint";
 import { fulfilConferenceOrder } from "../stripe/webhook-processing";
@@ -697,6 +698,8 @@ export async function getConferenceCart(
     offerEntityId: string;
     name: string;
     kind: string;
+    /** The room a booth is in, when the conference has more than one. */
+    room: string | null;
     quantity: number;
     unitPriceCents: number;
     linkedToCartItemIds: string[];
@@ -733,6 +736,10 @@ export async function getConferenceCart(
     // A membership-renewal line linked to a booth is always Partner-track dues,
     // regardless of the buying org's current type.
     const cartItemKindById = new Map(offerCart.rows.map((r) => [r.cartItemId, r.offer.kind]));
+    const rooms = await loadBoothRooms(
+      conferenceId,
+      offerCart.rows.filter((r) => r.offer.kind === "booth").map((r) => r.offer.id)
+    );
 
     // v3 Offer lines: priced at the buyer's tier (or, for a membership-renewal
     // line, per-org — see effectiveUnitPriceCents), taxed at the conference rate.
@@ -760,6 +767,7 @@ export async function getConferenceCart(
           offerEntityId: offer.id,
           name: offer.name,
           kind: offer.kind,
+          room: rooms.get(offer.id) ?? null,
           quantity: cartQuantity,
           unitPriceCents,
           linkedToCartItemIds,
@@ -1792,7 +1800,7 @@ export async function createConferenceCheckout(
 
     const { data: offerOrderItems, error: offerOrderItemsError } = await adminClient
       .from("conference_order_items")
-      .select("quantity, unit_price_cents, offer:conference_entities!conference_order_items_offer_entity_id_fkey(name, kind)")
+      .select("quantity, unit_price_cents, offer_entity_id, offer:conference_entities!conference_order_items_offer_entity_id_fkey(name, kind)")
       .eq("order_id", order.id)
       .not("offer_entity_id", "is", null);
     if (offerOrderItemsError) return { success: false, error: offerOrderItemsError.message };
@@ -1801,8 +1809,13 @@ export async function createConferenceCheckout(
       return { success: false, error: "Order items not found for checkout session." };
     }
 
+    const rooms = await loadBoothRooms(
+      input.conferenceId,
+      (offerOrderItems ?? []).map((i) => i.offer_entity_id).filter((id): id is string => Boolean(id))
+    );
     const lineItems = (offerOrderItems ?? []).map((item) => {
       const offer = (item as unknown as { offer: { name: string; kind: string } | null }).offer;
+      const room = item.offer_entity_id ? rooms.get(item.offer_entity_id) : undefined;
       // Must mirror the per-line branch create_conference_order_from_cart just
       // used to price this order. If Stripe taxes a dues line at the
       // conference's rate while the order priced it at the buyer's province,
@@ -1820,7 +1833,9 @@ export async function createConferenceCheckout(
        * buyer sees a checkout line that says "109" and nothing more.
        */
       const lineName =
-        offer?.kind === "booth" ? `Booth ${offer.name}` : offer?.name ?? "Conference offer";
+        offer?.kind === "booth"
+          ? `Booth ${offer.name}${room ? `, ${room}` : ""}`
+          : offer?.name ?? "Conference offer";
       return {
         quantity: item.quantity,
         price_data: {

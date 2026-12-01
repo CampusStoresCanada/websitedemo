@@ -55,6 +55,41 @@ export async function loadWaitingToOpen(conferenceId: string): Promise<Set<strin
   return new Set(ids.filter((id) => !onSaleIds.has(id) && !taken.ids.has(id)));
 }
 
+export type WaitingReason = { label: string; left: number; leftNames: string[] };
+
+/** For an admin: what each waiting thing is waiting on, and what is left of it. */
+export async function loadWaitingReasons(conferenceId: string): Promise<Map<string, WaitingReason>> {
+  const reasons = new Map<string, WaitingReason>();
+  const waiting = await loadWaitingToOpen(conferenceId);
+  if (waiting.size === 0) return reasons;
+  const db = createAdminClient();
+  const { data: refs } = await db
+    .from("conference_entity_refs")
+    .select("from_entity_id, to_entity_id, role")
+    .eq("conference_id", conferenceId)
+    .in("role", [OPENS_AFTER_ROLE, "instance_of"]);
+  for (const id of waiting) {
+    const types = (refs ?? []).filter((r) => r.role === OPENS_AFTER_ROLE && r.from_entity_id === id).map((r) => r.to_entity_id);
+    const members = [...new Set([
+      ...types,
+      ...(refs ?? []).filter((r) => r.role === "instance_of" && types.includes(r.to_entity_id)).map((r) => r.from_entity_id),
+    ])];
+    const [{ data: rows }, taken] = await Promise.all([
+      db.from("conference_entities").select("id, name, kind, price_cents").in("id", members),
+      loadTaken(members),
+    ]);
+    const type = (rows ?? []).find((r) => types.includes(r.id));
+    const leftNames = (rows ?? []).filter((r) => !taken.ids.has(r.id)).map((r) => r.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    reasons.set(id, {
+      label: type?.price_cents != null ? `$${(type.price_cents / 100).toLocaleString("en-CA")} ${type.kind}` : type?.name ?? "one",
+      left: leftNames.length,
+      leftNames,
+    });
+  }
+  return reasons;
+}
+
 /**
  * Which of these are taken: held by an organization (sold or invoiced), or paid
  * for by a company the board has not approved yet. A cart is not a sale.

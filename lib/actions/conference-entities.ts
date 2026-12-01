@@ -3,7 +3,7 @@
 import { requireAdmin, requireAuthenticated, requireOrgCommerceAccess, canManageOrganization, isGlobalAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { LEGACY_SURFACE_ID, PLACEMENT_ROLE, defaultSurfaceId, resolvePlacements, resolveSurfaces, surfacesToShow, type FloorPlanSurface } from "@/lib/conference/floor-surfaces";
-import { loadWaitingToOpen } from "@/lib/conference/sales-open";
+import { loadWaitingReasons, loadWaitingToOpen, type WaitingReason } from "@/lib/conference/sales-open";
 import { indexById, openQuestions, effectiveRefs } from "@/lib/conference/entity-graph";
 import { wouldCycleIncludes } from "@/lib/conference/entity-graph";
 import { RELATIONSHIP_BY_ROLE } from "@/lib/conference/entity-kinds";
@@ -618,6 +618,11 @@ export type FloorPlanBooth = {
   typeName: string | null;
   /** Short admin-authored blurb explaining what this booth's price buys, shown on the public card. */
   pitch: string | null;
+  /**
+   * Admin floor plan only: still hidden, waiting for another type to sell out.
+   * Null on every public load, where a waiting booth is not there at all.
+   */
+  waitingFor: WaitingReason | null;
   /** Identity of the org that purchased this booth, for the "who is there" card + map logo. Sold only. */
   soldOrg: { id: string; slug: string | null; name: string; logoUrl: string | null; category: string | null; type: string } | null;
 };
@@ -890,6 +895,7 @@ async function _loadFloorPlan(
   const surfaces = surfacesToShow(allSurfaces, surfaceByBoothId, waiting);
   const fallbackSurfaceId = defaultSurfaceId(surfaces);
 
+  const waitingFor = includeWaiting ? await loadWaitingReasons(conferenceId) : new Map<string, WaitingReason>();
   const booths: FloorPlanBooth[] = (boothsRes.data ?? []).filter((b) => !waiting.has(b.id)).map((b) => {
     const a = (b.attributes ?? {}) as Record<string, unknown>;
     const isSold = soldOrgByEntity.has(b.id);
@@ -899,7 +905,7 @@ async function _loadFloorPlan(
     const heldByOrg = isSold
       ? (soldOrgByEntity.get(b.id) ?? null)
       : (reservedInfo?.orgName ?? null);
-    return { id: b.id, name: b.name, surfaceId: surfaceByBoothId.get(b.id) ?? fallbackSurfaceId, number: str(a.number), size: str(a.size), x: num(a.x), y: num(a.y), w: num(a.w), h: num(a.h), rotation: num(a.rotation), color: str(a.color), isForSale: b.is_for_sale, priceCents: b.price_cents, status, heldByOrg, typeName: typeNameByBoothId.get(b.id) ?? null, pitch: str(a.pitch), soldOrg: isSold ? (soldOrgInfoByEntity.get(b.id) ?? null) : null };
+    return { id: b.id, name: b.name, surfaceId: surfaceByBoothId.get(b.id) ?? fallbackSurfaceId, number: str(a.number), size: str(a.size), x: num(a.x), y: num(a.y), w: num(a.w), h: num(a.h), rotation: num(a.rotation), color: str(a.color), isForSale: b.is_for_sale, priceCents: b.price_cents, status, heldByOrg, typeName: typeNameByBoothId.get(b.id) ?? null, pitch: str(a.pitch), waitingFor: waitingFor.get(b.id) ?? null, soldOrg: isSold ? (soldOrgInfoByEntity.get(b.id) ?? null) : null };
   });
   return { success: true, data: { floorPlanUrl: legacyUrl, surfaces, booths } };
 }

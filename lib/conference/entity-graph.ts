@@ -20,9 +20,15 @@ export function instanceTypeId(entity: BuildEntity): string | null {
 }
 
 /**
+ * Roles a thing has one answer for. An instance that says where it is replaces
+ * its type's answer: a booth in a second room is not also in the hall.
+ */
+const ONE_ANSWER_ROLES = new Set(["where", "placed_on"]);
+
+/**
  * A thing's real references = its own edges, plus the edges it inherits from its
  * type (everything except instance_of), with the instance's own edges winning on
- * a given role+target. This is what makes "edit the type, instances follow" true
+ * a given role+target, and on the whole role where there is one answer. This is what makes "edit the type, instances follow" true
  * in the data — not just on screen. One level of inheritance (a type is not
  * itself expected to be an instance).
  */
@@ -36,8 +42,9 @@ export function effectiveRefs(entity: BuildEntity, byId: Map<string, BuildEntity
   if (!type) return own;
 
   const ownKeys = new Set(own.map((r) => `${r.role}|${r.toEntityId}`));
+  const answered = new Set(own.map((r) => r.role).filter((role) => ONE_ANSWER_ROLES.has(role)));
   const inherited: EffectiveRef[] = type.refs
-    .filter((r) => r.role !== "instance_of")
+    .filter((r) => r.role !== "instance_of" && !answered.has(r.role))
     .filter((r) => !ownKeys.has(`${r.role}|${r.toEntityId}`))
     .map((r) => ({ ...r, inherited: true }));
 

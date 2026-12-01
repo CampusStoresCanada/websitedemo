@@ -23,6 +23,7 @@ type OfferItem = {
   offerEntityId: string;
   name: string;
   kind: string;
+  room: string | null;
   quantity: number;
   unitPriceCents: number;
   linkedToCartItemIds: string[];
@@ -337,6 +338,7 @@ export default function CartClient({
                       <div className="text-sm font-medium text-gray-900">
                         {isMembershipRenewal ? "Membership Renewal" : item.name}
                       </div>
+                      {item.room ? <p className="mt-0.5 text-xs text-gray-500">{item.room}</p> : null}
                       {isMembershipRenewal ? (
                         <p className="mt-0.5 text-xs text-amber-700">
                           Required to purchase{" "}

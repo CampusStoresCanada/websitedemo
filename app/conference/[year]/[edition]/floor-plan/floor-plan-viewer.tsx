@@ -138,6 +138,7 @@ function ProspectBoothForm({
 
 function BoothCard({
   booth,
+  room,
   posLeft,
   posTop,
   conferenceId,
@@ -150,6 +151,8 @@ function BoothCard({
   onClose,
 }: {
   booth: FloorPlanBooth;
+  /** Which room it is in, when there is more than one to be in. */
+  room: string | null;
   posLeft: number;
   posTop: number;
   conferenceId: string;
@@ -223,6 +226,7 @@ function BoothCard({
         <div className="font-bold text-gray-900 text-base leading-tight mt-0.5 pr-6">
           {booth.number ? `#${booth.number}` : booth.name}
         </div>
+        {room ? <div className="text-xs text-gray-500">{room}</div> : null}
       </div>
 
       {booth.status === "sold" && booth.soldOrg ? (
@@ -367,6 +371,7 @@ export default function FloorPlanViewer({
   myCartOfferIds = new Set(),
   membershipGate = null,
   sponsorshipAnchorId,
+  initialFind = "",
 }: {
   conferenceId: string;
   conferenceYear: string;
@@ -381,18 +386,25 @@ export default function FloorPlanViewer({
   membershipGate?: MembershipGate | null;
   /** If set, the legend's track labels link down to the tier comparison section with this id. */
   sponsorshipAnchorId?: string;
+  /** From a "Booth E01" link: open on that booth's room, with its card showing. */
+  initialFind?: string;
 }) {
+  const found = initialFind
+    ? allBooths.find(b => b.name.toLowerCase() === initialFind.trim().toLowerCase()) ?? null
+    : null;
   const svgRef  = useRef<SVGSVGElement | null>(null);
   const [vbH, setVbH]          = useState(600);
   const [zoom, setZoom]        = useState(1);
   const [pan, setPan]          = useState({ x: 0, y: 0 });
   const [hoverId, setHover]    = useState<string | null>(null);
-  const [modalBooth, setModal] = useState<FloorPlanBooth | null>(null);
+  const [modalBooth, setModal] = useState<FloorPlanBooth | null>(
+    found && found.status !== "draft" && found.status !== "reserved" ? found : null
+  );
   const panRef     = useRef<{ sx: number; sy: number; px: number; py: number; upu: number } | null>(null);
   const didPanRef  = useRef(false);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [surfaceId, setSurfaceId] = useState<string | null>(surfaces[0]?.id ?? null);
+  const [surfaceId, setSurfaceId] = useState<string | null>(found?.surfaceId ?? surfaces[0]?.id ?? null);
   const surface = surfaces.find(s => s.id === surfaceId) ?? surfaces[0] ?? null;
   // With one room the conference's own picture is the one an admin replaces.
   const backgroundUrl = surfaces.length > 1 ? surface?.imageUrl ?? null : floorPlanUrl;
@@ -679,6 +691,7 @@ export default function FloorPlanViewer({
         {modalBooth && cardPos && (
           <BoothCard
             booth={modalBooth}
+            room={surfaces.length > 1 ? surfaces.find(s => s.id === modalBooth.surfaceId)?.name ?? null : null}
             posLeft={cardPos.left}
             posTop={cardPos.top}
             conferenceId={conferenceId}

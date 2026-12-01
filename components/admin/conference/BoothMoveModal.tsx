@@ -187,6 +187,7 @@ export default function BoothMoveModal({
                   <input type="checkbox" checked={newIds.has(b.id)} onChange={() => toggleNew(b.id)} />
                   {b.number ? `${b.number} · ` : ""}{b.name}
                   {b.status === "reserved" ? <span className="text-[10px] text-amber-600">in cart</span> : null}
+                  {b.waitingFor ? <span className="text-[10px] text-amber-700">hidden from buyers</span> : null}
                 </span>
                 <span className="text-gray-400">{b.priceCents != null ? centsToStr(b.priceCents) : "—"}</span>
               </label>

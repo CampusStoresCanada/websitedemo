@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { setBoothLayout, type FloorPlanBooth } from "@/lib/actions/conference-entities";
-import type { FloorPlanSurface } from "@/lib/conference/floor-surfaces";
+import { LEGACY_SURFACE_ID, type FloorPlanSurface } from "@/lib/conference/floor-surfaces";
 import { uploadFloorPlanImage, removeFloorPlanImage } from "@/lib/actions/conference-floor-plan";
 import BoothMoveModal from "@/components/admin/conference/BoothMoveModal";
 import ConfirmAction from "@/components/ui/ConfirmAction";
@@ -90,6 +90,8 @@ export default function FloorPlanManager({
   const activeSurface = surfaces.find(s => s.id === activeSurfaceId) ?? null;
   // Fall back to the conference-level image only when there are no surfaces at all.
   const backgroundUrl = activeSurface ? activeSurface.imageUrl : floorPlanUrl;
+  // The synthesised surface is not a thing a picture can be put on.
+  const pictureSurfaceId = activeSurface && activeSurface.id !== LEGACY_SURFACE_ID ? activeSurface.id : null;
 
   // ── snap helpers ─────────────────────────────────────────────────────────────
   const snapFrac = gridSize / 100;
@@ -527,7 +529,7 @@ export default function FloorPlanManager({
     const reader = new FileReader();
     reader.onload = async () => {
       const res = await uploadFloorPlanImage({
-        conferenceId, fileData: String(reader.result),
+        conferenceId, surfaceId: pictureSurfaceId, fileData: String(reader.result),
         fileName: file.name, contentType: file.type,
       });
       setBusy(false);
@@ -541,7 +543,7 @@ export default function FloorPlanManager({
 
   const onRemoveBackground = async () => {
     setError(null); setBusy(true);
-    const res = await removeFloorPlanImage(conferenceId);
+    const res = await removeFloorPlanImage(conferenceId, pictureSurfaceId);
     setBusy(false);
     if (!res.success) return { success: false, error: res.error ?? "Could not remove the background." };
     router.refresh();
@@ -661,14 +663,14 @@ export default function FloorPlanManager({
             className="hidden" onChange={onPickFile} />
           <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}
             className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
-            {busy ? "Working…" : floorPlanUrl ? "Replace background" : "Upload background"}
+            {busy ? "Working…" : backgroundUrl ? "Replace background" : "Upload background"}
           </button>
-          {floorPlanUrl ? (
+          {backgroundUrl ? (
             <ConfirmAction
               label="Remove"
               tone="danger"
               disabled={busy}
-              consequence="Removes the floor plan image. The booths stay where they are, on a blank background."
+              consequence={`Removes the picture${surfaces.length > 1 && activeSurface ? ` of ${activeSurface.name}` : ""}. The booths stay where they are, on a blank background.`}
               onConfirm={onRemoveBackground}
             />
           ) : null}
@@ -784,6 +786,10 @@ export default function FloorPlanManager({
                           }`}>
                             {b.status === "sold" ? "sold → " : "in cart → "}{b.heldByOrg}
                           </span>
+                        ) : b.waitingFor ? (
+                          <span className="block text-[10px] truncate text-amber-700">
+                            hidden, {b.waitingFor.left} {b.waitingFor.label}{b.waitingFor.left === 1 ? "" : "s"} to go
+                          </span>
                         ) : null}
                       </button>
                     </li>
@@ -859,6 +865,14 @@ export default function FloorPlanManager({
                 </div>
                 <p className="text-[10px] text-gray-400">Applies to all {selArray.length} selected booths.</p>
               </div>
+            ) : null}
+
+            {solo?.waitingFor ? (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <span className="font-semibold">{solo.name} is hidden from everyone but admins.</span>{" "}
+                It goes on sale by itself when the last {solo.waitingFor.label} is taken. {solo.waitingFor.left} left
+                {solo.waitingFor.left > 0 ? ` (${solo.waitingFor.leftNames.join(", ")})` : ""}.
+              </p>
             ) : null}
 
             {/* single-booth numerical controls */}
