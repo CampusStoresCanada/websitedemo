@@ -24,8 +24,8 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://websitedemo-khaki.ve
  * pre-clicked and burned by Exchange/ATP Safe Links before the human ever
  * sees them, and they break when the invite is opened on a different device
  * than it completes on. That's the same failure that moved password resets
- * off links in June 2026 — invites kept the broken pattern until now, and
- * every one of the 10 people ever sent one failed to log in.
+ * off links in June 2026. Application approvals followed, and staff invites
+ * (provisionOrgLogin) in December 2026.
  *
  * The code expires (Supabase OTP expiry, ~1h by default), which is short for
  * an invite someone may not read same-day. That's why the self-serve recovery
@@ -48,8 +48,8 @@ function accountSetupBlock(code: string, email: string): string {
         <p style="font-size: 13px; color: #6B7280;">
           Enter the code on that page to choose your password. If the code has
           already expired, request a fresh one any time at
-          <a href="${APP_URL}/forgot-password">${APP_URL}/forgot-password</a> —
-          no need to wait for another invite.
+          <a href="${APP_URL}/forgot-password?email=${encodeURIComponent(email)}">${APP_URL}/forgot-password</a>.
+          You don't need to wait for another invite.
         </p>`;
 }
 
@@ -372,7 +372,7 @@ export async function accountInviteEmail(
 ): Promise<{ subject: string; html: string }> {
   const identity = await getPlatformIdentity();
   return {
-    subject: `Set Up Your Account — ${identity.clientName}`,
+    subject: `Set up your ${identity.clientName} account`,
     html: `
       <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
         <h2>Welcome to ${identity.clientName}</h2>

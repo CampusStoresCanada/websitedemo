@@ -240,7 +240,6 @@ describe("mergeApplicationIntoOrganization", () => {
       role: "org_admin",
       contactId: "person-ken",
       displayName: "Ken Hansen",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
   });
@@ -289,7 +288,6 @@ describe("approveApplication", () => {
         email: "khansen2@rrc.ca",
         role: "org_admin",
         contactId: "person-ken",
-        newAccount: "silent",
       })
     );
     expect(db.auth.admin.generateLink).toHaveBeenCalledWith({ type: "recovery", email: "khansen2@rrc.ca" });

@@ -28,8 +28,8 @@ import { deactivateOrgLink, isLastOrgAdmin } from "@/lib/org/org-link-lifecycle"
  *
  * - If the user already has an auth account, they are simply added
  *   to the org in `user_organizations`.
- * - If they don't have an account, we create one via
- *   `auth.admin.inviteUserByEmail` which sends a magic-link invite.
+ * - If they don't have an account, we create one and email them a 6-digit
+ *   set-up code.
  *
  * The work itself lives in provisionOrgLogin, shared with addContact so that
  * adding a person and giving them a login are one operation rather than two

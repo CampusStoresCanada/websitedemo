@@ -49,18 +49,18 @@ export async function provisionOrgLogin(params: {
   /** Existing person to fall back to when linking. Used when syncIdentity is false. */
   personId?: string | null;
   /**
-   * How a brand-new account hears about it. "magic_link" (the default) is
-   * Supabase's invite. "silent" sends nothing: the caller's own email carries
-   * the way in, and the sign-in page emails a code to any address with an
-   * account. The paid day-pass mint uses it so a buyer gets one email, the
-   * registration confirmation, rather than three.
+   * How a brand-new account hears about it. "code" (the default) emails the
+   * set-up code. "silent" sends nothing: the caller's own email carries the
+   * way in, and the sign-in page emails a code to any address with an account.
+   * The paid day-pass mint uses it so a buyer gets one email, the registration
+   * confirmation, rather than three.
    */
-  newAccount?: "magic_link" | "silent";
+  newAccount?: "code" | "silent";
   /**
    * The name a brand-new account carries (profiles.display_name, via the
    * handle_new_user trigger). Without it the account is named after its email
-   * address, which is what /me then shows as the person's name. Applies to a
-   * "silent" account only (attachLoginToContact); never renames an existing one.
+   * address, which is what /me then shows as the person's name. Defaults to
+   * the contact's own name; never renames an existing account.
    */
   displayName?: string | null;
   /**
@@ -124,13 +124,14 @@ export async function provisionOrgLogin(params: {
       }
     }
 
+    const displayName = params.displayName?.trim() || (await contactName(adminClient, knownPersonId));
+
     const attached = await attachLoginToContact({
       orgId,
       email: normalizedEmail,
       role,
       contactId: knownPersonId,
-      displayName: params.displayName,
-      newAccount: params.newAccount ?? "magic_link",
+      displayName,
       ifAlreadyActive: "refuse",
     });
 
@@ -214,6 +215,19 @@ export async function provisionOrgLogin(params: {
       }).catch(() => {});
     }
 
+    // Last, so a failed email leaves a whole login behind it: the person can
+    // still get their own code from Forgot password.
+    if (isNewAccount && (params.newAccount ?? "code") === "code") {
+      const sent = await sendAccountSetupCode(adminClient, normalizedEmail, displayName);
+      if (!sent.ok) {
+        console.error("[provisionOrgLogin] Set-up code not sent:", sent.error);
+        return {
+          success: false,
+          error: `Their login was created, but the set-up email did not go out (${sent.error}). They can get a code from Forgot password on the sign-in page.`,
+        };
+      }
+    }
+
     return {
       success: true,
       outcome: isNewAccount ? "invited" : "added_existing_account",
@@ -224,6 +238,47 @@ export async function provisionOrgLogin(params: {
       success: false,
       error: err instanceof Error ? err.message : "Unknown error",
     };
+  }
+}
+
+/** The contact's name, or null when there is none or it is just an address. */
+async function contactName(
+  db: ReturnType<typeof createAdminClient>,
+  contactId: string | null
+): Promise<string | null> {
+  if (!contactId) return null;
+  const { data } = await db.from("contacts").select("name").eq("id", contactId).maybeSingle();
+  const name = data?.name?.trim();
+  return name && !name.includes("@") ? name : null;
+}
+
+/**
+ * Email a brand-new account its 6-digit set-up code.
+ *
+ * ⛔ A code, never a link. This used to be Supabase's own invite, whose
+ * single-use link Microsoft's mail scanner opens within seconds of delivery.
+ * Ten people invited in November 2026 had theirs spent before they saw it, and
+ * the account then read as signed in. Same email, same code and same
+ * /reset-password page as an application approval.
+ */
+async function sendAccountSetupCode(
+  db: ReturnType<typeof createAdminClient>,
+  email: string,
+  name: string | null
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { data, error } = await db.auth.admin.generateLink({ type: "recovery", email });
+    const code = data?.properties?.email_otp;
+    if (error || !code) return { ok: false, error: error?.message ?? "no code was issued" };
+
+    // Loaded here, not at the top: the email client needs its API key the
+    // moment the module loads.
+    const { accountInviteEmail, sendEmail } = await import("@/lib/email/send");
+    const invite = await accountInviteEmail(name ?? "there", code, email);
+    const sent = await sendEmail({ to: email, subject: invite.subject, html: invite.html });
+    return sent.success ? { ok: true } : { ok: false, error: sent.error ?? "the email was refused" };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "unknown error" };
   }
 }
 
@@ -245,9 +300,11 @@ export interface AttachLoginResult {
  *
  * Finds or creates the auth account for the email, links it to the contact
  * the caller names (contacts.profile_id), and makes sure the membership
- * exists with the role asked for. It sends nothing of its own except
- * Supabase's invite when `newAccount` is "magic_link"; which email a person
- * gets is the caller's business.
+ * exists with the role asked for. It sends nothing; which email a person gets
+ * is the caller's business.
+ *
+ * ⛔ Never auth.admin.inviteUserByEmail: it mails a single-use link, and
+ * Outlook's Safe Links scanner spends it before the person opens the email.
  *
  * ⛔ Why this exists: application approval, merge and account recovery each
  * used to do these steps by hand, and each linked the contact only when the
@@ -271,13 +328,6 @@ export async function attachLoginToContact(params: {
   contactId: string | null;
   /** Display name for a brand-new account. */
   displayName?: string | null;
-  /**
-   * How a brand-new account is created:
-   *  - "magic_link": Supabase emails its own invite (staff invites).
-   *  - "silent": nothing is sent; the caller delivers its own 6-digit code
-   *    (approval, recovery), because magic links break in Outlook Safe Links.
-   */
-  newAccount: "magic_link" | "silent";
   /** An active membership already at this org: leave it as it is ("keep"),
    *  or stop and report it ("refuse"). */
   ifAlreadyActive: "keep" | "refuse";
@@ -292,14 +342,6 @@ export async function attachLoginToContact(params: {
   const existingUser = await findUserByEmail(adminClient, email);
   if (existingUser) {
     userId = existingUser.id;
-  } else if (params.newAccount === "magic_link") {
-    const { data, error } = await adminClient.auth.admin.inviteUserByEmail(email);
-    if (error || !data.user) {
-      console.error("[attachLoginToContact] Invite failed:", error);
-      return { success: false, error: error?.message ?? "Failed to send invite" };
-    }
-    userId = data.user.id;
-    isNewAccount = true;
   } else {
     const { data, error } = await adminClient.auth.admin.createUser({
       email,

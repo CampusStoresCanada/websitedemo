@@ -908,7 +908,6 @@ export async function approveApplication(
           role: "org_admin",
           contactId: knownPerson.personId,
           displayName: app.applicant_name,
-          newAccount: "silent",
           ifAlreadyActive: "keep",
         })
       : null;
@@ -1311,7 +1310,6 @@ export async function mergeApplicationIntoOrganization(
           role: "org_admin",
           contactId: knownPerson.personId,
           displayName: app.applicant_name,
-          newAccount: "silent",
           ifAlreadyActive: "keep",
         })
       : null;

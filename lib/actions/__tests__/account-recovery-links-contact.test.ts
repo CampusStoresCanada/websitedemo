@@ -49,7 +49,6 @@ describe("initiateAccountRecovery", () => {
       role: "member",
       contactId: "contact-emily",
       displayName: "Emily Lundy",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
     expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith("custom@fridaysocks.com");

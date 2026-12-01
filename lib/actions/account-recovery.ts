@@ -71,7 +71,6 @@ export async function initiateAccountRecovery(rawEmail: string): Promise<Recover
       role: "member",
       contactId: contact.id,
       displayName: contact.name,
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
     if (!attached.success || !attached.userId) {

@@ -68,7 +68,6 @@ describe("attachLoginToContact", () => {
     const result = await attachLoginToContact({
       ...BASE,
       contactId: "contact-adam",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
 
@@ -81,7 +80,7 @@ describe("attachLoginToContact", () => {
   it("falls back to the lookup only when the caller has no contact", async () => {
     fakeDb(null);
 
-    await attachLoginToContact({ ...BASE, contactId: null, newAccount: "silent", ifAlreadyActive: "keep" });
+    await attachLoginToContact({ ...BASE, contactId: null, ifAlreadyActive: "keep" });
 
     expect(mocks.linkUserToPerson).toHaveBeenCalledWith({
       userId: "user-new",
@@ -89,13 +88,12 @@ describe("attachLoginToContact", () => {
     });
   });
 
-  it("creates a silent account for approval and recovery, and sends nothing", async () => {
+  it("creates the account and sends nothing", async () => {
     const { auth, recorded } = fakeDb(null);
 
     const result = await attachLoginToContact({
       ...BASE,
       contactId: "contact-adam",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
 
@@ -112,13 +110,13 @@ describe("attachLoginToContact", () => {
     });
   });
 
-  it("sends Supabase's invite only for a magic-link account", async () => {
+  it("never mails Supabase's one-time invite link", async () => {
     const { auth } = fakeDb(null);
 
-    await attachLoginToContact({ ...BASE, contactId: "contact-adam", newAccount: "magic_link", ifAlreadyActive: "refuse" });
+    await attachLoginToContact({ ...BASE, contactId: "contact-adam", ifAlreadyActive: "refuse" });
 
-    expect(auth.admin.inviteUserByEmail).toHaveBeenCalledWith("adamh@kroegerinc.com");
-    expect(auth.admin.createUser).not.toHaveBeenCalled();
+    expect(auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    expect(auth.admin.createUser).toHaveBeenCalledTimes(1);
   });
 
   it("reuses an existing account and still links it", async () => {
@@ -128,7 +126,6 @@ describe("attachLoginToContact", () => {
     const result = await attachLoginToContact({
       ...BASE,
       contactId: "contact-adam",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
 
@@ -144,7 +141,6 @@ describe("attachLoginToContact", () => {
     const result = await attachLoginToContact({
       ...BASE,
       contactId: "contact-adam",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
 
@@ -161,7 +157,6 @@ describe("attachLoginToContact", () => {
     const result = await attachLoginToContact({
       ...BASE,
       contactId: "contact-adam",
-      newAccount: "magic_link",
       ifAlreadyActive: "refuse",
     });
 
@@ -175,7 +170,6 @@ describe("attachLoginToContact", () => {
     const result = await attachLoginToContact({
       ...BASE,
       contactId: "contact-adam",
-      newAccount: "silent",
       ifAlreadyActive: "keep",
     });
 
