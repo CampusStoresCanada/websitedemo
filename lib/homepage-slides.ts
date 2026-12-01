@@ -249,7 +249,7 @@ export interface FirstActivation {
 }
 
 /** A timestamptz → the calendar day it fell on in Canada, as YYYY-MM-DD. */
-function toCivilDate(timestamp: string): string {
+export function toCivilDate(timestamp: string): string {
   // en-CA formats as YYYY-MM-DD, which is exactly what the UI expects.
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: JOIN_DATE_TIMEZONE,

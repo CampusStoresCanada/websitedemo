@@ -1,17 +1,18 @@
 /**
  * GET /api/cron/ghost-announcements
  *
- * Hourly. Two halves:
+ * Every 15 minutes (vercel.json). Two halves:
  *
- *   1. DRAFT — scan for partners who have newly gone active and write an
- *      announcement for each. Drafts only; nobody sees them until a human
- *      approves them in /admin/comms/announcements.
+ *   1. DRAFT — scan for partners who have newly gone active, and member stores
+ *      that have joined or come back, and write an announcement for each.
+ *      Drafts only; nobody sees them until a human approves them in
+ *      /admin/comms/announcements.
  *
  *   2. RELEASE — publish at most ONE approved announcement. That cap is the
- *      spacing rule: because this runs hourly and releases one item, posts can
- *      never land closer together than an hour, and the per-day caps in the
- *      posting policy keep the real rate to one new-partner post per business
- *      day.
+ *      spacing rule: one item per tick means two posts can never land together,
+ *      and the per-day caps in the posting policy keep the real rate to one
+ *      partner post and one member post per business day. Partners go first;
+ *      a member welcome is only tried on a tick that released no partner.
  *
  * Drafting is unconditional — it costs nothing and keeps the review queue
  * current even on a weekend. Only the release half is gated by the policy.
@@ -30,7 +31,8 @@ export async function GET(req: NextRequest) {
   }
 
   const drafting = await draftPendingAnnouncementsCore();
-  const release = await publishNextAnnouncement();
+  const partner = await publishNextAnnouncement("new_partner");
+  const release = partner.published ? partner : await publishNextAnnouncement("new_member");
 
   return NextResponse.json({
     ok: true,
@@ -39,6 +41,11 @@ export async function GET(req: NextRequest) {
     published: release.published ? 1 : 0,
     detail: release.published
       ? { organization: release.organizationName, url: release.url }
-      : { heldBecause: release.reason },
+      : {
+          heldBecause: {
+            partners: partner.published ? null : partner.reason,
+            members: release.reason,
+          },
+        },
   });
 }

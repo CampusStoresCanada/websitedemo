@@ -22,7 +22,23 @@ import { isBusinessDay, BOARD_TIMEZONE } from "@/lib/board/vote-schedule";
 
 export type PostingClass = "timely" | "ambient";
 
-export type PipelineKey = "new_partner" | "board_recap";
+export type PipelineKey = "new_partner" | "new_member" | "board_recap";
+
+/** The pipelines released by `publishNextAnnouncement`. */
+export type AnnouncementKind = Extract<PipelineKey, "new_partner" | "new_member">;
+
+/**
+ * Whose name an announcement posts under. Circle credits a post to whichever
+ * member's email is sent with it, regardless of which API key signs the call.
+ *
+ * Partners are introduced by Helpful Ghost. Member stores are welcomed by
+ * Stephen Thomas, so a member welcome may only be approved from his login —
+ * see `mayApprove` in lib/actions/ghost-announcements.ts.
+ */
+export const ANNOUNCEMENT_AUTHOR_EMAIL: Record<AnnouncementKind, string> = {
+  new_partner: "helpful.ghost@campusstores.ca",
+  new_member: "google@campusstores.ca",
+};
 
 /**
  * Which class each pipeline belongs to.
@@ -37,6 +53,7 @@ export type PipelineKey = "new_partner" | "board_recap";
  */
 export const PIPELINE_CLASS: Record<PipelineKey, PostingClass> = {
   new_partner: "ambient",
+  new_member: "ambient",
   board_recap: "timely",
 };
 
@@ -53,6 +70,7 @@ export const SPACE_DAILY_CEILING = 3;
 /** Per-pipeline daily caps. Sit underneath the space ceiling. */
 export const PIPELINE_DAILY_CAP: Record<PipelineKey, number> = {
   new_partner: 1,
+  new_member: 1,
   // Inert — board_recap is timely and never reaches canPublishAmbient.
   board_recap: 1,
 };

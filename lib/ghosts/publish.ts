@@ -16,18 +16,18 @@ import { getCircleClient } from "@/lib/circle/client";
 import { prepareAnnouncementEmail } from "@/lib/ghosts/announcement-email";
 import { formatLocation } from "@/lib/ghosts/new-partner-post";
 import {
+  ANNOUNCEMENT_AUTHOR_EMAIL,
   canPublishAmbient,
   civilDayBounds,
-  type PipelineKey,
+  type AnnouncementKind,
 } from "@/lib/ghosts/posting-policy";
 
-/**
- * Helpful Ghost. Attribution on a post comes from `user_email`, not from which
- * API key signs the request — verified 2026-08-19 against both the main admin
- * key and Butler's. So no separate Helpful key is needed. (DMs are the
- * opposite: there the sender IS the key owner.)
+/*
+ * Attribution on a post comes from `user_email`, not from which API key signs
+ * the request — verified 2026-08-19 against both the main admin key and
+ * Butler's. So no separate key is needed per author. (DMs are the opposite:
+ * there the sender IS the key owner.)
  */
-const HELPFUL_EMAIL = "helpful.ghost@campusstores.ca";
 
 function announcementsSpaceId(): number | null {
   return Number(process.env.CIRCLE_ANNOUNCEMENTS_SPACE_ID) || null;
@@ -45,7 +45,7 @@ export type PublishOutcome =
  * back through the space later.
  */
 export async function publishNextAnnouncement(
-  pipeline: PipelineKey = "new_partner",
+  pipeline: AnnouncementKind = "new_partner",
   now: Date = new Date()
 ): Promise<PublishOutcome> {
   const db = createAdminClient();
@@ -102,7 +102,7 @@ export async function publishNextAnnouncement(
     .select("name, slug, city, province, primary_category, website")
     .eq("id", queued.organization_id as string)
     .maybeSingle();
-  const organizationName = (org?.name as string) ?? "the new partner";
+  const organizationName = (org?.name as string) ?? "the new arrival";
 
   const circle = getCircleClient();
   if (!circle) return { published: false, reason: "Circle is not configured." };
@@ -113,10 +113,10 @@ export async function publishNextAnnouncement(
       name: (queued.title as string) || `Welcome, ${organizationName}`,
       tiptap_body: queued.body_tiptap as Record<string, unknown>,
       status: "published",
-      user_email: HELPFUL_EMAIL,
+      user_email: ANNOUNCEMENT_AUTHOR_EMAIL[pipeline],
       // Explicit, not inherited: omitting these stores NULL, which the
       // member-facing API resolves to FALSE. Members should be able to
-      // welcome a new partner.
+      // welcome whoever has arrived.
       is_liking_enabled: true,
       is_comments_enabled: true,
     });
@@ -133,19 +133,23 @@ export async function publishNextAnnouncement(
       })
       .eq("id", queued.id as string);
 
-    // Prepare the member email as a DRAFT campaign — a second, independent
-    // human gate. Deliberately after the post so it can link to it, and
-    // deliberately non-fatal: a failure here leaves a published post with no
-    // email rather than undoing a post that has already gone out.
-    await prepareAnnouncementEmail(queued.id as string, {
-      organizationName,
-      organizationSlug: (org?.slug as string) ?? "",
-      summaryText: (queued.summary_text as string) ?? "",
-      circlePostUrl: created.url ?? null,
-      category: (org?.primary_category as string) ?? null,
-      location: formatLocation(org?.city as string | null, org?.province as string | null) || null,
-      website: (org?.website as string) ?? null,
-    });
+    // Partners only: a new supplier is worth an email to buyers. A member
+    // welcome is the Circle post and nothing else.
+    if (pipeline === "new_partner") {
+      // Prepare the member email as a DRAFT campaign — a second, independent
+      // human gate. Deliberately after the post so it can link to it, and
+      // deliberately non-fatal: a failure here leaves a published post with no
+      // email rather than undoing a post that has already gone out.
+      await prepareAnnouncementEmail(queued.id as string, {
+        organizationName,
+        organizationSlug: (org?.slug as string) ?? "",
+        summaryText: (queued.summary_text as string) ?? "",
+        circlePostUrl: created.url ?? null,
+        category: (org?.primary_category as string) ?? null,
+        location: formatLocation(org?.city as string | null, org?.province as string | null) || null,
+        website: (org?.website as string) ?? null,
+      });
+    }
 
     return {
       published: true,

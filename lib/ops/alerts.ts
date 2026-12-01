@@ -1807,7 +1807,7 @@ async function evaluateMatchRunStale(): Promise<CandidateAlert | null> {
 }
 
 /**
- * Helpful Ghost has written welcome posts nobody has approved.
+ * Welcome posts, for partners and member stores, that nobody has approved.
  *
  * The drafter runs nightly and the publisher only ever picks up rows at
  * `approved`, so an unapproved draft is not late — it is stopped. Nothing
@@ -1834,13 +1834,13 @@ export async function evaluateNewPartnerAnnouncementsWaiting(): Promise<Candidat
   const { data, error } = await db
     .from("ghost_announcements")
     .select("id, organization_id, title, created_at")
-    .eq("kind", "new_partner")
+    .in("kind", ["new_partner", "new_member"])
     .eq("status", "draft")
     .lt("created_at", cutoff)
     .order("created_at", { ascending: true });
 
   if (error) {
-    throw new Error(`Failed to evaluate new partner announcements: ${error.message}`);
+    throw new Error(`Failed to evaluate welcome posts: ${error.message}`);
   }
 
   const waiting = data ?? [];
@@ -1855,9 +1855,9 @@ export async function evaluateNewPartnerAnnouncementsWaiting(): Promise<Candidat
     // A welcome post nobody sends is an embarrassment, not an outage.
     severity: oldestDays >= ANNOUNCEMENT_APPROVAL_GRACE_DAYS * 4 ? "critical" : "warning",
     message:
-      "New partner announcements are drafted and waiting for approval in " +
-      "Admin \u2192 Comms \u2192 New Partners. Nothing posts to Circle until " +
-      "somebody approves them.",
+      "Welcome posts are drafted and waiting for approval in " +
+      "Admin \u2192 Comms \u2192 Welcome Posts. Nothing posts to Circle until " +
+      "they are approved.",
     details: {
       // Frozen at creation, like the message — the screen is what to trust.
       countAtDetection: waiting.length,

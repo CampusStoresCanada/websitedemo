@@ -8905,6 +8905,7 @@ export type Database = {
           id: string
           kind: string
           meeting_id: string | null
+          membership_log_id: string | null
           organization_id: string | null
           published_at: string | null
           skip_reason: string | null
@@ -8926,6 +8927,7 @@ export type Database = {
           id?: string
           kind?: string
           meeting_id?: string | null
+          membership_log_id?: string | null
           organization_id?: string | null
           published_at?: string | null
           skip_reason?: string | null
@@ -8947,6 +8949,7 @@ export type Database = {
           id?: string
           kind?: string
           meeting_id?: string | null
+          membership_log_id?: string | null
           organization_id?: string | null
           published_at?: string | null
           skip_reason?: string | null
@@ -8969,6 +8972,13 @@ export type Database = {
             columns: ["meeting_id"]
             isOneToOne: false
             referencedRelation: "board_meetings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ghost_announcements_membership_log_id_fkey"
+            columns: ["membership_log_id"]
+            isOneToOne: false
+            referencedRelation: "membership_state_log"
             referencedColumns: ["id"]
           },
           {

@@ -5,7 +5,7 @@
  * same map, not two lists that happen to agree. They used to be two hand-kept
  * arrays, and they drifted: Elections shipped to production in August and was
  * missing from both, /admin/contact existed only in the tile grid, and
- * Partner Asks, New Partners, Hero Area and QuickBooks only in the sidebar.
+ * Partner Asks, Welcome Posts, Hero Area and QuickBooks only in the sidebar.
  * A reader could not tell which omissions were deliberate. Now adding a
  * section here lights it up in both places, and a page that belongs in neither
  * is a page nobody linked on purpose.
@@ -212,9 +212,8 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         href: "/admin/comms/announcements",
-        label: "New Partners",
-        title: "New Partner Announcements",
-        description: "Announce partners as they move from approved to active.",
+        label: "Welcome Posts",
+        description: "Welcome partners and member stores as they join or come back.",
         matchPrefix: "/admin/comms/announcements",
       },
       {

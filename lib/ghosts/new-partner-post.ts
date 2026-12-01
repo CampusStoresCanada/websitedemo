@@ -37,7 +37,7 @@ import { abbreviateProvince } from "@/lib/constants/provinces";
 
 export type PMNode = Record<string, unknown>;
 
-const text = (value: string, bold = false): PMNode =>
+export const text = (value: string, bold = false): PMNode =>
   bold ? { type: "text", text: value, marks: [{ type: "bold" }] } : { type: "text", text: value };
 
 const link = (label: string, href: string): PMNode => ({
@@ -46,7 +46,7 @@ const link = (label: string, href: string): PMNode => ({
   marks: [{ type: "link", attrs: { href, target: "_blank", rel: "noopener noreferrer nofollow" } }],
 });
 
-const para = (...content: PMNode[]): PMNode =>
+export const para = (...content: PMNode[]): PMNode =>
   content.length ? { type: "paragraph", content } : { type: "paragraph" };
 
 const rule = (): PMNode => ({ type: "horizontalRule" });

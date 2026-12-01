@@ -1,7 +1,8 @@
 "use server";
 
 /**
- * Review and release of Helpful Ghost's announcements.
+ * Review and release of welcome announcements: partners (posted by Helpful
+ * Ghost) and member stores (posted by Stephen Thomas).
  *
  * The human gate. Drafts are written by `draftPendingAnnouncements()`, edited
  * and approved here, and only then does the publisher pick them up. Nothing
@@ -16,11 +17,17 @@
  */
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { requireAdmin } from "@/lib/auth/guards";
+import { requireAdmin, type AuthContext } from "@/lib/auth/guards";
 import { revalidatePath } from "next/cache";
 import { buildNewPartnerPost } from "@/lib/ghosts/new-partner-post";
 import { draftPendingAnnouncementsCore } from "@/lib/ghosts/draft";
-import { fetchRecentFirstActivations, NEWEST_ORG_WINDOW_DAYS } from "@/lib/homepage-slides";
+import { buildMemberWelcomeBody } from "@/lib/ghosts/member-welcome";
+import { ANNOUNCEMENT_AUTHOR_EMAIL, type AnnouncementKind } from "@/lib/ghosts/posting-policy";
+import {
+  fetchRecentFirstActivations,
+  NEWEST_ORG_WINDOW_DAYS,
+  toCivilDate,
+} from "@/lib/homepage-slides";
 // The preview must show exactly what will be posted, so it uses the composer's
 // own formatters rather than re-deriving location and URL display itself.
 import {
@@ -33,8 +40,22 @@ import {
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca";
 const REVIEW_PATH = "/admin/comms/announcements";
 
+const KINDS: AnnouncementKind[] = ["new_partner", "new_member"];
+
+/**
+ * A partner announcement is Helpful Ghost's, so any admin may release it. A
+ * member welcome goes out under a real person's name, so only that person may.
+ */
+function mayApprove(kind: AnnouncementKind, ctx: AuthContext): boolean {
+  if (kind !== "new_member") return true;
+  return ctx.userEmail?.toLowerCase() === ANNOUNCEMENT_AUTHOR_EMAIL.new_member;
+}
+
 export interface AnnouncementRow {
   id: string;
+  kind: AnnouncementKind;
+  /** Whether the person looking at the screen may approve this one. */
+  canApprove: boolean;
   organizationId: string;
   organizationName: string;
   organizationSlug: string;
@@ -61,16 +82,16 @@ export async function listAnnouncements(): Promise<AnnouncementRow[]> {
   if (!auth.ok) return [];
 
   const db = createAdminClient();
-  // Scoped to new_partner deliberately. Board recap rows live in the same
+  // Scoped by kind deliberately. Board recap rows live in the same
   // table but have no organization_id, and every field on this screen is an
   // org field — an unscoped read would render them as "Unknown organization".
   // They have their own review surface at /admin/board/recaps.
   const { data } = await db
     .from("ghost_announcements")
     .select(
-      "id, organization_id, status, title, summary_text, skip_reason, circle_post_url, published_at, created_at"
+      "id, kind, organization_id, membership_log_id, status, title, summary_text, skip_reason, circle_post_url, published_at, created_at"
     )
-    .eq("kind", "new_partner")
+    .in("kind", KINDS)
     .order("created_at", { ascending: false });
 
   if (!data?.length) return [];
@@ -87,10 +108,24 @@ export async function listAnnouncements(): Promise<AnnouncementRow[]> {
   const activations = await fetchRecentFirstActivations(NEWEST_ORG_WINDOW_DAYS, 100);
   const joinedById = new Map(activations.map((a) => [a.organizationId, a.activatedOn]));
 
+  // A member welcome names the arrival it is about, so its date comes from
+  // there. The partner lookup above leaves returning organizations out.
+  const { data: arrivals } = await db
+    .from("membership_state_log")
+    .select("id, created_at")
+    .in(
+      "id",
+      data.flatMap((r) => (r.membership_log_id ? [r.membership_log_id] : []))
+    );
+  const arrivedById = new Map((arrivals ?? []).map((a) => [a.id, toCivilDate(a.created_at)]));
+
   return data.map((row) => {
     const org = orgById.get(row.organization_id as string);
+    const kind = row.kind as AnnouncementKind;
     return {
       id: row.id as string,
+      kind,
+      canApprove: mayApprove(kind, auth.ctx),
       organizationId: row.organization_id as string,
       organizationName: (org?.name as string) ?? "Unknown organization",
       organizationSlug: (org?.slug as string) ?? "",
@@ -98,7 +133,10 @@ export async function listAnnouncements(): Promise<AnnouncementRow[]> {
       title: (row.title as string) ?? "",
       summaryText: (row.summary_text as string) ?? "",
       skipReason: (row.skip_reason as string) ?? null,
-      joinedOn: joinedById.get(row.organization_id as string) ?? null,
+      joinedOn:
+        kind === "new_member"
+          ? (arrivedById.get(row.membership_log_id ?? "") ?? null)
+          : (joinedById.get(row.organization_id as string) ?? null),
       circlePostUrl: (row.circle_post_url as string) ?? null,
       publishedAt: (row.published_at as string) ?? null,
       createdAt: row.created_at as string,
@@ -111,12 +149,12 @@ export async function listAnnouncements(): Promise<AnnouncementRow[]> {
 }
 
 /**
- * Draft an announcement for every newly-activated partner that doesn't have
- * one yet.
+ * Draft an announcement for every partner and member store that has arrived
+ * and doesn't have one yet.
  *
- * Idempotent by construction: the unique (kind, organization_id) index means a
- * re-run conflicts rather than duplicating, so this is safe to call from the
- * cron on every tick and from the "check now" button at the same time.
+ * Idempotent by construction: a unique index per kind means a re-run conflicts
+ * rather than duplicating, so this is safe to call from the cron on every tick
+ * and from the "check now" button at the same time.
  */
 export async function draftPendingAnnouncements(): Promise<{
   drafted: number;
@@ -174,13 +212,40 @@ export async function saveAnnouncementDraft(
   const db = createAdminClient();
   const { data: row } = await db
     .from("ghost_announcements")
-    .select("organization_id, status")
+    .select("kind, organization_id, status")
     .eq("id", id)
     .maybeSingle();
 
   if (!row) return { success: false, error: "Announcement not found" };
   if (row.status === "published") {
     return { success: false, error: "This announcement has already been published." };
+  }
+
+  if (row.kind === "new_member") {
+    // What gets approved is what gets posted under his name, so the words are
+    // fixed once he approves them. The status is checked again in the update:
+    // he may approve between the read above and this write.
+    if (!title.trim() || !summaryText.trim()) {
+      return { success: false, error: "A welcome needs a title and a message." };
+    }
+    const { data: saved, error } = await db
+      .from("ghost_announcements")
+      .update({
+        title: title.trim(),
+        summary_text: summaryText.trim(),
+        body_tiptap: JSON.parse(JSON.stringify(buildMemberWelcomeBody(summaryText))),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .eq("status", "draft")
+      .select("id");
+
+    if (error) return { success: false, error: error.message };
+    if (!saved?.length) {
+      return { success: false, error: "Only a draft can be edited. Pull it back to draft first." };
+    }
+    revalidatePath(REVIEW_PATH);
+    return { success: true };
   }
 
   const post = await regenerateBody(db, row.organization_id as string, summaryText.trim());
@@ -213,6 +278,19 @@ export async function approveAnnouncement(
   if (!auth.ok) return { success: false, error: auth.error };
 
   const db = createAdminClient();
+  const { data: row } = await db
+    .from("ghost_announcements")
+    .select("kind")
+    .eq("id", id)
+    .maybeSingle();
+  if (!row) return { success: false, error: "Announcement not found" };
+  if (!mayApprove(row.kind as AnnouncementKind, auth.ctx)) {
+    return {
+      success: false,
+      error: "This welcome posts as Stephen Thomas, so only Stephen Thomas can approve it.",
+    };
+  }
+
   const { error } = await db
     .from("ghost_announcements")
     .update({

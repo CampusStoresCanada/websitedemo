@@ -21,8 +21,11 @@ vi.mock("@/lib/supabase/admin", () => ({
     from: () => {
       const chain = {
         select: () => chain,
-        eq: (col: string, val: unknown) => {
+        in: (col: string, val: unknown) => {
           if (col === "kind") askedFor.kind = val;
+          return chain;
+        },
+        eq: (col: string, val: unknown) => {
           if (col === "status") askedFor.status = val;
           return chain;
         },
@@ -69,7 +72,8 @@ describe("the unapproved new partner announcement nag", () => {
     ROWS = [{ id: "a", organization_id: "o", title: "Welcome, Slow Co", created_at: daysAgo(18) }];
     await runRule();
     expect(askedFor.status).toBe("draft");
-    expect(askedFor.kind).toBe("new_partner");
+    // Member welcomes wait in the same queue. Board recaps have their own.
+    expect(askedFor.kind).toEqual(["new_partner", "new_member"]);
   });
 
   it("keeps counts and names OUT of the message, because an open alert freezes it", async () => {
@@ -87,7 +91,7 @@ describe("the unapproved new partner announcement nag", () => {
   it("points at the screen, since the whole failure is nobody opening it", async () => {
     ROWS = [{ id: "a", organization_id: "o", title: "Welcome, Slow Co", created_at: daysAgo(18) }];
     const found = await runRule();
-    expect(found?.message).toContain("New Partners");
+    expect(found?.message).toContain("Welcome Posts");
     expect(found?.details).toMatchObject({ reviewPath: "/admin/comms/announcements" });
   });
 
