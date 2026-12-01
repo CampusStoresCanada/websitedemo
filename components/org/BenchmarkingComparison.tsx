@@ -2,12 +2,13 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
-import type { BenchmarkingWithOrg } from "@/lib/data";
+import type { PeerRow } from "@/lib/benchmarking/org-page-visibility";
 import { ProtectedSection, BlurredValue } from "@/components/ui/GreyBlur";
 import { useFigureRedaction } from "@/lib/presentation/figures";
 
 interface BenchmarkingComparisonProps {
-  allBenchmarking: BenchmarkingWithOrg[];
+  /** One year's rows, already reduced to what this table renders. */
+  allBenchmarking: PeerRow[];
   currentOrgId: string;
 }
 
@@ -77,17 +78,24 @@ export default function BenchmarkingComparison({
     [allBenchmarking, currentOrgId]
   );
 
+  const currentYear = allBenchmarking[0]?.fiscal_year ?? null;
+
   // Compute derived metrics for all rows
   const withMetrics = useMemo(() => {
     return allBenchmarking.map((b) => {
-      const totalSales = (b.total_gross_sales_instore || 0) + (b.total_online_sales || 0);
-      const cogs = b.total_cogs || 0;
-      const grossMargin = totalSales > 0 ? ((totalSales - cogs) / totalSales) * 100 : null;
-      const netMargin = totalSales > 0 ? ((b.net_profit || 0) / totalSales) * 100 : null;
-      const onlinePct = totalSales > 0 ? ((b.total_online_sales || 0) / totalSales) * 100 : null;
-      const hrPct = totalSales > 0 ? ((b.expense_hr || 0) / totalSales) * 100 : null;
-      const salesPerStudent = b.enrollment_fte ? totalSales / b.enrollment_fte : null;
-      return { ...b, totalSales, grossMargin, netMargin, onlinePct, hrPct, salesPerStudent };
+      // The report's own ratios, worked out on the server. A figure a store
+      // could not give is blank here, never a zero or a 100% margin.
+      const totalSales = b.total_revenue;
+      return {
+        ...b,
+        totalSales,
+        grossMargin: b.gross_margin_pct,
+        netMargin: b.net_margin_pct,
+        onlinePct: b.online_pct,
+        hrPct: b.hr_pct,
+        salesPerStudent:
+          totalSales !== null && b.enrollment_fte ? totalSales / b.enrollment_fte : null,
+      };
     });
   }, [allBenchmarking]);
 
@@ -221,6 +229,7 @@ export default function BenchmarkingComparison({
               Peer Comparison
             </h3>
             <p className="text-xs text-gray-400">
+              {currentYear !== null && <>FY{currentYear} · </>}
               {sortedData.length} institutions · click headers to sort
             </p>
           </div>
@@ -253,7 +262,7 @@ export default function BenchmarkingComparison({
                 <SortHeader field="name" className="min-w-[160px]">Institution</SortHeader>
                 <SortHeader field="institution_type">Type</SortHeader>
                 <SortHeader field="enrollment_fte">FTE</SortHeader>
-                <SortHeader field="total_sales">Sales</SortHeader>
+                <SortHeader field="total_sales">Revenue</SortHeader>
                 <SortHeader field="online_pct">Online%</SortHeader>
                 <SortHeader field="gross_margin">GM%</SortHeader>
                 <SortHeader field="hr_pct">HR%</SortHeader>
@@ -281,14 +290,18 @@ export default function BenchmarkingComparison({
                     {/* Institution name */}
                     <td className={`px-3 py-2 ${isCurrentOrg ? 'bg-blue-50' : ''}`}>
                       <BlurredValue placeholderWidth={16}>
-                        <Link
-                          href={`/org/${row.organization?.slug}`}
-                          className={`hover:underline text-sm ${
-                            isCurrentOrg ? 'font-semibold text-[#163D6D]' : 'text-[#1A1A1A]'
-                          }`}
-                        >
-                          {row.organization?.name || 'A member store'}
-                        </Link>
+                        {row.organization ? (
+                          <Link
+                            href={`/org/${row.organization.slug}`}
+                            className={`hover:underline text-sm ${
+                              isCurrentOrg ? 'font-semibold text-[#163D6D]' : 'text-[#1A1A1A]'
+                            }`}
+                          >
+                            {row.organization.name}
+                          </Link>
+                        ) : (
+                          <span className="text-sm text-[#1A1A1A]">A member store</span>
+                        )}
                         {isCurrentOrg && (
                           <span className="ml-1.5 text-[10px] font-semibold bg-[#163D6D] text-white px-1.5 py-0.5 rounded-full align-middle">
                             YOU
@@ -360,7 +373,7 @@ export default function BenchmarkingComparison({
         </div>
 
         <p className="text-xs text-gray-400">
-          Green = top quartile · Orange = bottom quartile · middle 50% unmarked · highlights recompute within the selected peer group. GM% = gross margin. HR% = HR expense as % of sales (lower is better).
+          Green = top quartile · Orange = bottom quartile · middle 50% unmarked · highlights recompute within the selected peer group. GM% = gross margin. HR% = HR expense as % of revenue (lower is better).
         </p>
       </div>
     </ProtectedSection>

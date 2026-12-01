@@ -4,7 +4,10 @@ import {
   projectPeerRows,
   mayReceivePeerSet,
   resultsTierFor,
+  yearsOpenTo,
 } from "../org-page-visibility";
+import { buildOrgPageFigures } from "../org-page-figures";
+import type { StatementParts } from "../financial-lines";
 
 /**
  * The costly failure is showing a store's net profit to someone who was never
@@ -116,6 +119,102 @@ describe("failing closed", () => {
   });
 });
 
+/** $1,000,000 in store and $500,000 online, at one margin. */
+function fy2026(row: Record<string, unknown>, pct: number | null): StatementParts {
+  return {
+    gmCategories: [
+      {
+        id: "c",
+        department: "Apparel",
+        splitBySubcategory: false,
+        buyerContactIds: [],
+        locations: [],
+        lines: [
+          {
+            id: "l",
+            subcategory: null,
+            retailSales: 1_000_000,
+            onlineSales: 500_000,
+            grossMarginPct: pct,
+            inventoryOpen: null,
+            inventoryClose: null,
+            unitsSold: null,
+            unitsAvailable: null,
+          },
+        ],
+      },
+    ] as unknown as StatementParts["gmCategories"],
+    cmCategories: [],
+    otherIncome: [],
+    otherExpenses: [],
+    formData: row,
+  };
+}
+
+describe("which years of other stores a viewer may read", () => {
+  const released = [2026, 2025];
+
+  it("keeps FY2026 from a store that last filed FY2025", () => {
+    expect(yearsOpenTo(released, { isStaff: false, newestFiled: 2025 })).toEqual([2025]);
+  });
+
+  it("opens both to a store that filed FY2026", () => {
+    expect(yearsOpenTo(released, { isStaff: false, newestFiled: 2026 })).toEqual([2026, 2025]);
+  });
+
+  it("opens nothing to a store that has never filed, on its own page or any other", () => {
+    expect(yearsOpenTo(released, { isStaff: false, newestFiled: null })).toEqual([]);
+  });
+
+  it("opens everything to staff", () => {
+    expect(yearsOpenTo(released, { isStaff: true, newestFiled: null })).toEqual(released);
+  });
+});
+
+describe("the figures on a store's own page", () => {
+  it("come from the category rows in FY2026", () => {
+    const row = { id: "r1", fiscal_year: 2026, expense_hr: 300_000 };
+    expect(buildOrgPageFigures(row, fy2026(row, 30))).toEqual({
+      fromCategories: true,
+      totalRevenue: 1_500_000,
+      inStoreSales: 1_000_000,
+      onlineSales: 500_000,
+      otherIncome: 0,
+      grossMargin: 450_000,
+      costOfSales: 1_050_000,
+      operatingExpenses: 300_000,
+      bottomLine: 150_000,
+      bottomLinePct: 10,
+      departments: [{ label: "Apparel", sales: 1_500_000 }],
+    });
+  });
+
+  it("come from the row before that", () => {
+    const row = {
+      id: "r0",
+      fiscal_year: 2025,
+      total_gross_sales_instore: 600_000,
+      total_online_sales: 400_000,
+      total_cogs: 700_000,
+      net_profit: -50_000,
+    };
+    const parts: StatementParts = {
+      gmCategories: [],
+      cmCategories: [],
+      otherIncome: [],
+      otherExpenses: [],
+      formData: row,
+    };
+    expect(buildOrgPageFigures(row, parts)).toMatchObject({
+      fromCategories: false,
+      totalRevenue: 1_000_000,
+      bottomLine: -50_000,
+      bottomLinePct: -5,
+      departments: [],
+    });
+  });
+});
+
 describe("the projected peer row", () => {
   const rows = [
     {
@@ -139,11 +238,11 @@ describe("the projected peer row", () => {
       "institution_type",
       "operations_mandate",
       "total_square_footage",
-      "total_gross_sales_instore",
-      "total_online_sales",
-      "total_cogs",
-      "net_profit",
-      "expense_hr",
+      "total_revenue",
+      "online_pct",
+      "gross_margin_pct",
+      "hr_pct",
+      "net_margin_pct",
     ]) {
       expect(Object.prototype.hasOwnProperty.call(r, f)).toBe(true);
     }
@@ -151,15 +250,77 @@ describe("the projected peer row", () => {
 
   it("drops everything the table does not render", () => {
     const [r] = projectPeerRows(rows, { nameThem: true, viewerOrgIds: [] });
-    expect(r.marketing_spend).toBeUndefined();
-    expect(r.sales_apparel).toBeUndefined();
+    for (const f of [
+      "marketing_spend",
+      "sales_apparel",
+      // The raw books behind the ratios. They used to travel with every row.
+      "total_gross_sales_instore",
+      "total_online_sales",
+      "total_cogs",
+      "net_profit",
+      "expense_hr",
+    ]) {
+      expect(r).not.toHaveProperty(f);
+    }
+  });
+
+  it("works FY2025 out of its own columns, as the table always has", () => {
+    const [r] = projectPeerRows(
+      [
+        {
+          organization_id: "a",
+          fiscal_year: 2025,
+          total_gross_sales_instore: 600_000,
+          total_online_sales: 400_000,
+          total_cogs: 700_000,
+          net_profit: 100_000,
+          expense_hr: 200_000,
+        },
+      ],
+      { nameThem: true, viewerOrgIds: [] },
+    );
+    expect(r).toMatchObject({
+      total_revenue: 1_000_000,
+      online_pct: 40,
+      gross_margin_pct: 30,
+      net_margin_pct: 10,
+      hr_pct: 20,
+    });
+  });
+
+  it("works FY2026 out of the category rows", () => {
+    const filed = { id: "r1", organization_id: "a", fiscal_year: 2026, expense_hr: 300_000 };
+    const [r] = projectPeerRows([filed], {
+      nameThem: true,
+      viewerOrgIds: [],
+      statementById: new Map([["r1", fy2026(filed, 30)]]),
+    });
+    expect(r).toMatchObject({
+      total_revenue: 1_500_000,
+      gross_margin_pct: 30,
+      net_margin_pct: 10,
+      hr_pct: 20,
+    });
+    expect(r.online_pct).toBeCloseTo(33.33, 1);
+  });
+
+  it("leaves a margin nobody gave blank, not 100%", () => {
+    const filed = { id: "r1", organization_id: "a", fiscal_year: 2026, expense_hr: 300_000 };
+    const [r] = projectPeerRows([filed], {
+      nameThem: true,
+      viewerOrgIds: [],
+      statementById: new Map([["r1", fy2026(filed, null)]]),
+    });
+    expect(r.total_revenue).toBe(1_500_000);
+    expect(r.gross_margin_pct).toBeNull();
+    expect(r.net_margin_pct).toBeNull();
   });
 
   it("strips names when the viewer is not entitled to them", () => {
     const [r] = projectPeerRows(rows, { nameThem: false, viewerOrgIds: [] });
     expect(r.organization).toBeNull();
     // The row survives, because the store still counts toward every figure.
-    expect(r.net_profit).toBe(100_000);
+    expect(r.organization_id).toBe("a");
   });
 
   it("keeps a store's own name even when it opted out to everyone else", () => {
@@ -168,6 +329,35 @@ describe("the projected peer row", () => {
     const [theirs] = projectPeerRows(optedOut, { nameThem: true, viewerOrgIds: ["z"] });
     expect(mine.organization).not.toBeNull();
     expect(theirs.organization).toBeNull();
+  });
+
+  it("leaves nothing on an opted-out store's row that says which store it is", () => {
+    const row = {
+      ...rows[0],
+      fiscal_year: 2025,
+      enrollment_fte: 10_891,
+      institution_type: "University",
+      total_square_footage: 9_000,
+      total_gross_sales_instore: 600_000,
+      total_online_sales: 400_000,
+      total_cogs: 700_000,
+      disclosure_level: "aggregate_only",
+    };
+    const [theirs] = projectPeerRows([row], { nameThem: true, viewerOrgIds: ["z"] });
+    expect(theirs).toMatchObject({
+      organization: null,
+      organization_id: "unnamed-0",
+      enrollment_fte: null,
+      institution_type: null,
+      operations_mandate: null,
+      total_square_footage: null,
+      total_revenue: null,
+      // Still counts toward the middle.
+      gross_margin_pct: 30,
+    });
+
+    const [mine] = projectPeerRows([row], { nameThem: true, viewerOrgIds: ["a"] });
+    expect(mine).toMatchObject({ organization_id: "a", enrollment_fte: 10_891, total_revenue: 1_000_000 });
   });
 });
 

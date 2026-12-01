@@ -23,6 +23,9 @@ import type { SurveyCategory } from "@/lib/actions/benchmarking-categories";
 /** Stores per request: each has up to 15 categories, and a reply stops at 1,000 rows. */
 const CHUNK = 20;
 
+/** Earlier submissions hold their figures on the row and have nothing to load. */
+const FIRST_CATEGORY_YEAR = 2026;
+
 type Row = Record<string, unknown>;
 
 function shapeCategory(c: Row): SurveyCategory {
@@ -65,7 +68,9 @@ export async function loadStatementParts(
     });
   }
 
-  const ids = [...out.keys()];
+  const ids = rows
+    .filter((r) => !(Number(r.fiscal_year) < FIRST_CATEGORY_YEAR))
+    .map((r) => r.id as string);
   for (let i = 0; i < ids.length; i += CHUNK) {
     const chunk = ids.slice(i, i + CHUNK);
 

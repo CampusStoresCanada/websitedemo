@@ -9,7 +9,8 @@ import type { RFPWithContext } from "@/lib/types/rfp";
 import RFPsSection from "@/components/rfps/RFPsSection";
 import type { SupplierData } from "@/lib/actions/member-suppliers";
 import MemberSupplierPanel from "@/components/org/MemberSupplierPanel";
-import type { BenchmarkingWithOrg } from "@/lib/data";
+import type { PeerRow } from "@/lib/benchmarking/org-page-visibility";
+import type { OrgPageFigures } from "@/lib/benchmarking/org-page-figures";
 import type { VisibleOrganization, VisibleContact } from "@/lib/visibility/data";
 import type { ViewerLevel } from "@/lib/visibility/defaults";
 import ColorizedImage from "@/components/ui/ColorizedImage";
@@ -67,7 +68,9 @@ interface MemberProfileProps {
   contacts: VisibleContact[];
   brandColors: BrandColor[];
   benchmarking: Benchmarking | null;
-  allBenchmarking: BenchmarkingWithOrg[];
+  allBenchmarking: PeerRow[];
+  /** The money on `benchmarking`, worked out the way the report does. */
+  benchmarkingFigures?: OrgPageFigures | null;
   /** Set when detail is withheld — reciprocity or the store's disclosure choice. */
   benchmarkingWithheldReason?: string | null;
   benchmarkingManualEdits?: Record<string, ManualEditMark>;
@@ -128,6 +131,7 @@ export default function MemberProfile({
   brandColors,
   benchmarking,
   allBenchmarking,
+  benchmarkingFigures = null,
   benchmarkingWithheldReason,
   benchmarkingManualEdits = {},
   benchmarkingYearIsPublished = false,
@@ -1360,7 +1364,7 @@ export default function MemberProfile({
         // way to correct them: you cannot click what is not rendered. Same
         // shape of fault as the opt-out toggle noted below, one level further
         // out. In edit mode it now renders for whoever may actually edit it.
-        benchmarking && allBenchmarking.length > 0 && (!editMode || canEditThisOrg) && (
+        benchmarking && benchmarkingFigures && (!editMode || canEditThisOrg) && (
           <div className="bg-white border-t border-gray-200">
             <div className="max-w-7xl mx-auto px-8 py-12">
               {/*
@@ -1414,18 +1418,22 @@ export default function MemberProfile({
               )}
               <BenchmarkingDetails
                 benchmarking={benchmarking}
+                figures={benchmarkingFigures}
                 organizationName={organization.name}
                 editable={editMode && canEditThisOrg}
                 organizationId={organization.id}
                 manualEdits={benchmarkingManualEdits}
                 yearIsPublished={benchmarkingYearIsPublished}
               />
-              <div className="mt-12 pt-8 border-t border-gray-200">
-                <BenchmarkingComparison
-                  allBenchmarking={allBenchmarking}
-                  currentOrgId={organization.id}
-                />
-              </div>
+              {/* A store that has not filed reads its own figures, not its peers'. */}
+              {allBenchmarking.length > 0 && (
+                <div className="mt-12 pt-8 border-t border-gray-200">
+                  <BenchmarkingComparison
+                    allBenchmarking={allBenchmarking}
+                    currentOrgId={organization.id}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )

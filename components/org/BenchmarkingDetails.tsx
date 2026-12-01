@@ -4,12 +4,15 @@ import type { Benchmarking } from "@/lib/types/db";
 import { ProtectedSection, BlurredValue } from "@/components/ui/GreyBlur";
 import { fieldProps, type EditableColumn } from "@/lib/editable-fields";
 import type { ManualEditMark } from "@/lib/benchmarking/manual-edit";
+import type { OrgPageFigures } from "@/lib/benchmarking/org-page-figures";
 import { useFigureRedaction } from "@/lib/presentation/figures";
 
 type BenchmarkingField = EditableColumn<"benchmarking">;
 
 interface BenchmarkingDetailsProps {
   benchmarking: Benchmarking;
+  /** The money, worked out the way the report does. */
+  figures: OrgPageFigures;
   organizationName: string;
   /** Toolkit edit mode is on and this viewer administers this store. */
   editable?: boolean;
@@ -23,6 +26,7 @@ interface BenchmarkingDetailsProps {
 
 export default function BenchmarkingDetails({
   benchmarking,
+  figures: filed,
   organizationName,
   editable = false,
   organizationId,
@@ -30,17 +34,16 @@ export default function BenchmarkingDetails({
   yearIsPublished = false,
 }: BenchmarkingDetailsProps) {
   // Calculate derived metrics
-  const totalSales = (benchmarking.total_gross_sales_instore || 0) + (benchmarking.total_online_sales || 0);
-  const salesPerSqFt = benchmarking.total_square_footage
+  const byCategory = filed.fromCategories;
+  const totalSales = filed.totalRevenue;
+  const salesPerSqFt = totalSales !== null && benchmarking.total_square_footage
     ? totalSales / benchmarking.total_square_footage
     : null;
-  const profitMargin = totalSales > 0
-    ? ((benchmarking.net_profit || 0) / totalSales) * 100
-    : null;
+  const profitMargin = filed.bottomLinePct;
   const totalFTE = (benchmarking.fulltime_employees || 0) +
     (benchmarking.parttime_fte_offpeak || 0) +
     (benchmarking.student_fte_average || 0);
-  const salesPerFTE = totalFTE > 0 ? totalSales / totalFTE : null;
+  const salesPerFTE = totalSales !== null && totalFTE > 0 ? totalSales / totalFTE : null;
 
   // One place to build the editable-field attributes, so every row passes the
   // stored number as data-raw-value. The rendered text is abbreviated
@@ -70,7 +73,7 @@ export default function BenchmarkingDetails({
           <p className="text-sm text-gray-500">{organizationName}</p>
         </div>
 
-        {editable && <EditNotice yearIsPublished={yearIsPublished} />}
+        {editable && <EditNotice yearIsPublished={yearIsPublished} byCategory={byCategory} />}
 
         {amendedCount > 0 && (
           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -83,22 +86,24 @@ export default function BenchmarkingDetails({
         {/* Key Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <MetricCard
-            label="Total Sales"
+            label={byCategory ? "Total Revenue" : "Total Sales"}
             value={money(totalSales)}
           />
           <MetricCard
-            label="Net Profit"
-            value={money(benchmarking.net_profit)}
-            highlight={benchmarking.net_profit !== null && benchmarking.net_profit < 0 ? 'negative' : 'positive'}
-            editProps={edit("net_profit", benchmarking.net_profit)}
-            mark={manualEdits.net_profit}
+            label={byCategory ? "Operating Income" : "Net Profit"}
+            value={money(filed.bottomLine)}
+            highlight={
+              filed.bottomLine === null ? undefined : filed.bottomLine < 0 ? 'negative' : 'positive'
+            }
+            editProps={byCategory ? undefined : edit("net_profit", benchmarking.net_profit)}
+            mark={byCategory ? undefined : manualEdits.net_profit}
           />
           <MetricCard
-            label="Sales/Sq Ft"
+            label={byCategory ? "Revenue/Sq Ft" : "Sales/Sq Ft"}
             value={salesPerSqFt ? money(salesPerSqFt) : 'N/A'}
           />
           <MetricCard
-            label="Profit Margin"
+            label={byCategory ? "Operating Margin" : "Profit Margin"}
             value={profitMargin !== null ? figures.percent(`${profitMargin.toFixed(1)}%`) : 'N/A'}
             highlight={profitMargin !== null && profitMargin < 0 ? 'negative' : undefined}
           />
@@ -109,6 +114,16 @@ export default function BenchmarkingDetails({
           <h3 className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-3">
             Sales Breakdown
           </h3>
+          {byCategory ? (
+          <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
+            <DataRow label="In-Store Sales" value={money(filed.inStoreSales)} />
+            <DataRow label="Online Sales" value={money(filed.onlineSales)} />
+            <DataRow label="Other Income" value={money(filed.otherIncome)} />
+            {filed.departments.map((d) => (
+              <DataRow key={d.label} label={d.label} value={money(d.sales)} />
+            ))}
+          </div>
+          ) : (
           <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
             <DataRow label="In-Store Sales" value={money(benchmarking.total_gross_sales_instore)} editProps={edit("total_gross_sales_instore", benchmarking.total_gross_sales_instore)} mark={manualEdits.total_gross_sales_instore} />
             <DataRow label="Online Sales" value={money(benchmarking.total_online_sales)} editProps={edit("total_online_sales", benchmarking.total_online_sales)} mark={manualEdits.total_online_sales} />
@@ -120,6 +135,7 @@ export default function BenchmarkingDetails({
             <DataRow label="Custom Merch" value={money(benchmarking.sales_custom_merch)} editProps={edit("sales_custom_merch", benchmarking.sales_custom_merch)} mark={manualEdits.sales_custom_merch} />
             <DataRow label="Food & Beverage" value={money(benchmarking.sales_food_beverage)} editProps={edit("sales_food_beverage", benchmarking.sales_food_beverage)} mark={manualEdits.sales_food_beverage} />
           </div>
+          )}
         </div>
 
         {/* Expenses */}
@@ -128,7 +144,15 @@ export default function BenchmarkingDetails({
             Expenses & Financials
           </h3>
           <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
-            <DataRow label="Cost of Goods Sold" value={money(benchmarking.total_cogs)} editProps={edit("total_cogs", benchmarking.total_cogs)} mark={manualEdits.total_cogs} />
+            {byCategory ? (
+              <>
+                <DataRow label="Gross Margin" value={money(filed.grossMargin)} />
+                <DataRow label="Cost of Goods Sold (from margins)" value={money(filed.costOfSales)} />
+                <DataRow label="Total Operating Expenses" value={money(filed.operatingExpenses)} />
+              </>
+            ) : (
+              <DataRow label="Cost of Goods Sold" value={money(benchmarking.total_cogs)} editProps={edit("total_cogs", benchmarking.total_cogs)} mark={manualEdits.total_cogs} />
+            )}
             <DataRow label="HR Expense" value={money(benchmarking.expense_hr)} editProps={edit("expense_hr", benchmarking.expense_hr)} mark={manualEdits.expense_hr} />
             <DataRow label="Rent & Maintenance" value={money(benchmarking.expense_rent_maintenance)} editProps={edit("expense_rent_maintenance", benchmarking.expense_rent_maintenance)} mark={manualEdits.expense_rent_maintenance} />
             <DataRow label="Marketing Spend" value={money(benchmarking.marketing_spend)} editProps={edit("marketing_spend", benchmarking.marketing_spend)} mark={manualEdits.marketing_spend} />
@@ -146,9 +170,14 @@ export default function BenchmarkingDetails({
             <DataRow label="Part-Time FTE (Off-Peak)" value={benchmarking.parttime_fte_offpeak?.toString()} editProps={edit("parttime_fte_offpeak", benchmarking.parttime_fte_offpeak)} mark={manualEdits.parttime_fte_offpeak} />
             <DataRow label="Student FTE (Avg)" value={benchmarking.student_fte_average?.toString()} editProps={edit("student_fte_average", benchmarking.student_fte_average)} mark={manualEdits.student_fte_average} />
             <DataRow label="Total FTE" value={totalFTE.toFixed(1)} />
-            <DataRow label="Sales per FTE" value={salesPerFTE ? money(salesPerFTE) : 'N/A'} />
+            <DataRow label={byCategory ? "Revenue per FTE" : "Sales per FTE"} value={salesPerFTE ? money(salesPerFTE) : 'N/A'} />
+            {/* Asked per person from FY2026, so there is no one figure to show. */}
+            {!byCategory && (
+              <>
             <DataRow label="Manager Years (Current)" value={benchmarking.manager_years_current_position?.toString()} editProps={edit("manager_years_current_position", benchmarking.manager_years_current_position)} mark={manualEdits.manager_years_current_position} />
             <DataRow label="Manager Years (Industry)" value={benchmarking.manager_years_in_industry?.toString()} editProps={edit("manager_years_in_industry", benchmarking.manager_years_in_industry)} mark={manualEdits.manager_years_in_industry} />
+              </>
+            )}
           </div>
         </div>
 
@@ -176,12 +205,21 @@ export default function BenchmarkingDetails({
  * discovered — that the change is marked as a correction, and, for a year whose
  * package has already gone out, that the comparison keeps the published figure.
  */
-function EditNotice({ yearIsPublished }: { yearIsPublished: boolean }) {
+function EditNotice({
+  yearIsPublished,
+  byCategory,
+}: {
+  yearIsPublished: boolean;
+  byCategory: boolean;
+}) {
   return (
     <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
       <p className="font-medium mb-1">Correcting a figure</p>
       <p className="text-blue-800">
-        Click any figure to change it. Because this is outside the survey, the
+        {byCategory
+          ? "Click a figure to change it. Sales and margin come from your survey categories and can’t be changed here. Contact CSC if one needs correcting. "
+          : "Click any figure to change it. "}
+        Because this is outside the survey, the
         change is recorded as a correction — who made it, when, and what it was
         before — rather than as part of your original submission.
       </p>

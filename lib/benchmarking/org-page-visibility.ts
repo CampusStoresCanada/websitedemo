@@ -1,4 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { computeMetrics, type ComputedMetrics, type MetricSourceRow } from "./metrics";
+import type { StatementParts } from "./financial-lines";
 
 /**
  * Who may see a store's own benchmarking figures on its org page.
@@ -111,7 +113,7 @@ export async function loadViewerBenchmarkingStanding(
    */
   fiscalYear?: number | null,
 ): Promise<ViewerStanding> {
-  if (viewerOrgIds.length === 0) return { filed: false, disclosureLevel: null };
+  if (viewerOrgIds.length === 0) return { filed: false, disclosureLevel: null, fiscalYear: null };
 
   const db = createAdminClient();
   let q = db
@@ -125,13 +127,38 @@ export async function loadViewerBenchmarkingStanding(
   const { data } = await q.order("fiscal_year", { ascending: false }).limit(1);
 
   const row = data?.[0];
-  if (!row) return { filed: false, disclosureLevel: null };
-  return { filed: true, disclosureLevel: (row.disclosure_level as string) ?? null };
+  if (!row) return { filed: false, disclosureLevel: null, fiscalYear: null };
+  return {
+    filed: true,
+    disclosureLevel: (row.disclosure_level as string) ?? null,
+    fiscalYear: (row.fiscal_year as number) ?? null,
+  };
 }
 
 export interface ViewerStanding {
   filed: boolean;
   disclosureLevel: string | null;
+  /** The year that standing comes from: the newest one they filed. */
+  fiscalYear: number | null;
+}
+
+/**
+ * The years of other stores' figures this viewer may be shown.
+ *
+ * ⛔ FY2026 results are bought by filing FY2026. The org page asked only whether
+ * the viewer had EVER filed, so on the day FY2026 was released a store that
+ * skipped it would have been handed the whole year on the strength of its
+ * FY2025 filing. A newer filing still opens the years before it, as it always
+ * has: it is the exchange going forward that a skipped year steps out of.
+ */
+export function yearsOpenTo(
+  years: number[],
+  viewer: { isStaff: boolean; newestFiled: number | null },
+): number[] {
+  if (viewer.isStaff) return years;
+  if (viewer.newestFiled === null) return [];
+  const through = viewer.newestFiled;
+  return years.filter((y) => y <= through);
 }
 
 /** What a viewer is entitled to get back. */
@@ -153,7 +180,9 @@ export type ResultsTier = "none" | "aggregate" | "full";
  * ⛔ Anything that decides how much of the results someone gets calls this. A
  * third derivation is the bug, not a new feature.
  */
-export function resultsTierFor(standing: ViewerStanding): ResultsTier {
+export function resultsTierFor(
+  standing: Pick<ViewerStanding, "filed" | "disclosureLevel">,
+): ResultsTier {
   if (!standing.filed) return "none";
   return standing.disclosureLevel === AGGREGATE_ONLY ? "aggregate" : "full";
 }
@@ -165,6 +194,11 @@ export function resultsTierFor(standing: ViewerStanding): ResultsTier {
  * spend, rent — was being serialised into every org page for all 39 stores
  * because the whole row was passed through. Sending only what renders is the
  * difference between a table of ratios and a copy of everyone's books.
+ *
+ * ⛔ No sales, cost, payroll or profit columns. The table worked its own ratios
+ * out from them, from FY2026 nothing writes them, and the report had a second
+ * definition of every one. The ratios come from computeMetrics now, and they
+ * are all that leaves the server.
  */
 const PEER_FIELDS = [
   "organization_id",
@@ -176,12 +210,34 @@ const PEER_FIELDS = [
   // read off the component, which would have broken that tab silently.
   "operations_mandate",
   "total_square_footage",
-  "total_gross_sales_instore",
-  "total_online_sales",
-  "total_cogs",
-  "net_profit",
-  "expense_hr",
 ] as const;
+
+const PEER_METRICS = [
+  "total_revenue",
+  "online_pct",
+  "gross_margin_pct",
+  "hr_pct",
+  "net_margin_pct",
+] as const satisfies readonly (keyof ComputedMetrics)[];
+
+/** What tells a reader which store an unnamed row is. */
+const IDENTIFYING = [
+  "enrollment_fte",
+  "institution_type",
+  "operations_mandate",
+  "total_square_footage",
+  "total_revenue",
+] as const satisfies readonly (keyof PeerRow)[];
+
+export type PeerRow = {
+  organization_id: string;
+  fiscal_year: number;
+  enrollment_fte: number | null;
+  institution_type: string | null;
+  operations_mandate: string | null;
+  total_square_footage: number | null;
+  organization: { id: string; name: string; slug?: string } | null;
+} & Pick<ComputedMetrics, (typeof PEER_METRICS)[number]>;
 
 export interface PeerRowInput {
   organization_id: string;
@@ -200,14 +256,29 @@ export interface PeerRowInput {
  *
  * A store that chose aggregate-only loses its name for everyone regardless,
  * while keeping its row in the set so it still counts toward the middle.
+ *
+ * ⛔ And loses everything that says which store it is: its id, enrolment, type,
+ * mandate, footage and revenue. Enrolment alone names most of the membership,
+ * so a row without a name but with those was a named row. Only ratios are left,
+ * which is all the middle needs. FY2026 is the first year anyone chose this.
  */
 export function projectPeerRows<T extends PeerRowInput>(
   rows: T[],
-  opts: { nameThem: boolean; viewerOrgIds: string[] },
-): Record<string, unknown>[] {
-  return rows.map((row) => {
+  opts: {
+    nameThem: boolean;
+    viewerOrgIds: string[];
+    /** From loadStatementParts, keyed by row id. Required from FY2026. */
+    statementById?: Map<string, StatementParts>;
+  },
+): PeerRow[] {
+  return rows.map((row, index) => {
     const out: Record<string, unknown> = {};
     for (const f of PEER_FIELDS) out[f] = row[f];
+
+    const metrics = computeMetrics(row as MetricSourceRow, {
+      statement: opts.statementById?.get(row.id as string),
+    });
+    for (const m of PEER_METRICS) out[m] = metrics[m];
 
     const isOwn = opts.viewerOrgIds.includes(row.organization_id);
     const optedOut = row.disclosure_level === AGGREGATE_ONLY;
@@ -218,7 +289,12 @@ export function projectPeerRows<T extends PeerRowInput>(
     out.organization = mayName && row.organization
       ? { id: row.organization.id, name: row.organization.name, slug: row.organization.slug }
       : null;
-    return out;
+
+    if (optedOut && !isOwn) {
+      out.organization_id = `unnamed-${index}`;
+      for (const f of IDENTIFYING) out[f] = null;
+    }
+    return out as PeerRow;
   });
 }
 

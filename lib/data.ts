@@ -252,7 +252,8 @@ export async function getLatestBenchmarking(
         .from("benchmarking")
         .select("*")
         .eq("organization_id", organizationId);
-      if (onlyYears) q = q.in("fiscal_year", onlyYears);
+      // A released year is not a reason to publish a draft inside it.
+      if (onlyYears) q = q.in("fiscal_year", onlyYears).neq("status", "draft");
       return q.order("fiscal_year", { ascending: false }).limit(1).single();
     })(),
     DB_TIMEOUT,
@@ -311,7 +312,8 @@ export async function getAllBenchmarking(
           is_test
         )
       `);
-      if (onlyYears) q = q.in("fiscal_year", onlyYears);
+      // Nor a draft inside a released one: half the survey is not a figure.
+      if (onlyYears) q = q.in("fiscal_year", onlyYears).neq("status", "draft");
       return q.order("fiscal_year", { ascending: false });
     })(),
     DB_TIMEOUT,
@@ -381,7 +383,7 @@ export async function getOrganizationProfile(slug: string): Promise<{
 
   const benchmarkingYears = (yearRows ?? []).map((r) => ({
     fiscalYear: r.fiscal_year as number,
-    released: released.includes(r.fiscal_year as number),
+    released: released.includes(r.fiscal_year as number) && r.status !== "draft",
   }));
 
   const [contacts, brandColors, benchmarking, ownLatest, allBenchmarking] =

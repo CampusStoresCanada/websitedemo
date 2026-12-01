@@ -124,6 +124,7 @@ export default async function OrgProfilePage({ params, searchParams }: PageProps
     brandColors,
     benchmarking,
     allBenchmarking,
+    benchmarkingFigures,
     benchmarkingWithheldReason,
     benchmarkingIsUnreleased,
     benchmarkingYears,
@@ -687,6 +688,7 @@ export default async function OrgProfilePage({ params, searchParams }: PageProps
         brandColors={brandColors}
         benchmarking={benchmarking}
         allBenchmarking={allBenchmarking}
+        benchmarkingFigures={benchmarkingFigures}
         benchmarkingWithheldReason={benchmarkingWithheldReason}
         benchmarkingManualEdits={benchmarkingManualEdits}
         benchmarkingYearIsPublished={benchmarkingYearIsPublished}

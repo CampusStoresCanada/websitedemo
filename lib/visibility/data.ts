@@ -2,7 +2,6 @@ import { unstable_cache } from "next/cache";
 import { isProspectOrgType } from "@/lib/constants/org-types";
 import {
   getOrganizationProfile,
-  type BenchmarkingWithOrg,
 } from "@/lib/data";
 
 const getCachedOrgProfile = unstable_cache(
@@ -25,7 +24,12 @@ import {
   loadViewerBenchmarkingStanding,
   projectPeerRows,
   mayReceivePeerSet,
+  yearsOpenTo,
+  type PeerRow,
+  type PeerRowInput,
 } from "@/lib/benchmarking/org-page-visibility";
+import { loadStatementParts } from "@/lib/benchmarking/statement-parts";
+import { buildOrgPageFigures, type OrgPageFigures } from "@/lib/benchmarking/org-page-figures";
 import { isOrgAccessActive } from "@/lib/membership/status";
 import { getBenchmarkingForYear } from "@/lib/data";
 import type { OrgMembershipStatus } from "@/lib/membership/types";
@@ -62,7 +66,9 @@ export interface VisibleOrganizationProfile {
   benchmarkingIsUnreleased?: boolean;
   /** Years this reader may switch between on the profile. */
   benchmarkingYears?: { fiscalYear: number; released: boolean }[];
-  allBenchmarking: BenchmarkingWithOrg[];
+  /** The money on `benchmarking`, worked out the way the report does. */
+  benchmarkingFigures?: OrgPageFigures | null;
+  allBenchmarking: PeerRow[];
 }
 
 // ---------------------------------------------------------------------------
@@ -254,9 +260,43 @@ export async function getOrganizationForViewer(
       ? raw.ownLatest
       : null;
 
+  /*
+    What the VIEWER is entitled to, settled before anything picks a year.
+
+    This path reads with the service role, so RLS is not a backstop and an
+    ungated peer set is a financial disclosure.
+  */
+  const viewerInExchange = mayReceivePeerSet(
+    viewer.viewerLevel,
+    viewer.viewerOrgIds ?? [],
+    viewer.viewerIsMemberStore === true,
+  );
+
+  const standing = viewerInExchange
+    ? await loadViewerBenchmarkingStanding(viewer.viewerOrgIds ?? [])
+    : { filed: false, disclosureLevel: null, fiscalYear: null };
+
+  const openYears = (years: number[]) =>
+    yearsOpenTo(years, { isStaff: isStaffViewer, newestFiled: standing.fiscalYear });
+
+  // A store reads every year of its own. Anybody else's is per year filed.
+  const mayShowYear = (year: { fiscalYear: number; released: boolean }) =>
+    maySeeUnreleased || (year.released && openYears([year.fiscalYear]).length > 0);
+
   let visibleBenchmarking =
     maySeeUnreleased && ownUnreleased ? ownUnreleased : raw.benchmarking;
   let benchmarkingIsUnreleased = Boolean(maySeeUnreleased && ownUnreleased);
+
+  if (
+    visibleBenchmarking &&
+    !mayShowYear({ fiscalYear: visibleBenchmarking.fiscal_year, released: true })
+  ) {
+    // Newest first, so this is the newest year of theirs this viewer has bought.
+    const open = (raw.benchmarkingYears ?? []).find(mayShowYear);
+    visibleBenchmarking = open
+      ? await getBenchmarkingForYear(targetOrgId, open.fiscalYear)
+      : null;
+  }
 
   /*
     A year the reader asked for, if they are allowed it.
@@ -270,7 +310,7 @@ export async function getOrganizationForViewer(
     const year = (raw.benchmarkingYears ?? []).find(
       (y) => y.fiscalYear === requestedYear,
     );
-    if (year && (year.released || maySeeUnreleased)) {
+    if (year && mayShowYear(year)) {
       const row = await getBenchmarkingForYear(targetOrgId, requestedYear);
       if (row) {
         visibleBenchmarking = row;
@@ -278,7 +318,8 @@ export async function getOrganizationForViewer(
       }
     }
   }
-  let visibleAllBenchmarking = raw.allBenchmarking;
+  let visibleAllBenchmarking: PeerRow[] = [];
+  let benchmarkingFigures: OrgPageFigures | null = null;
 
   if (!isPrivilegedViewer && orgFlags.show_in_benchmarking === false) {
     visibleBenchmarking = null;
@@ -294,20 +335,7 @@ export async function getOrganizationForViewer(
     visible row, not what the VIEWER is entitled to. A store that had switched
     show_in_benchmarking off nulled that variable and skipped the projection
     entirely, handing out whole unprojected rows for everyone else.
-
-    This path reads with the service role, so RLS is not a backstop and an
-    ungated peer set is a financial disclosure.
   */
-  const viewerInExchange = mayReceivePeerSet(
-    viewer.viewerLevel,
-    viewer.viewerOrgIds ?? [],
-    viewer.viewerIsMemberStore === true,
-  );
-
-  const standing = viewerInExchange
-    ? await loadViewerBenchmarkingStanding(viewer.viewerOrgIds ?? [])
-    : { filed: false, disclosureLevel: null as string | null };
-
   const decision = resolveOrgPageBenchmarking({
     targetDisclosureLevel: (visibleBenchmarking as { disclosure_level?: string | null } | null)
       ?.disclosure_level,
@@ -333,45 +361,62 @@ export async function getOrganizationForViewer(
       benchmarkingWithheldReason = decision.reason;
     }
 
-    // Only the fields that render, and names only for a viewer entitled to them.
-    visibleAllBenchmarking = projectPeerRows(
-      visibleAllBenchmarking as unknown as Parameters<typeof projectPeerRows>[0],
-      {
-        nameThem: decision.show === "detail",
-        viewerOrgIds: viewer.viewerOrgIds ?? [],
-      },
-    ) as unknown as typeof visibleAllBenchmarking;
-
     /*
-      Stores that asked to be left out of the comparison entirely.
-
-      ⚠️ This filtered `raw.allBenchmarking` — the ungated, unprojected source —
-      and reassigned it over everything above. One org has the flag set, so the
-      branch was live for every non-admin viewer, and it put 39 named stores'
-      complete benchmarking rows into the payload of a logged-out page. Filter
-      the PROJECTED array, by organization_id, because a projected row's
-      `organization` is null whenever the viewer may not see the name.
+      ONE year of peers: the year on screen where there are peers for it,
+      otherwise the newest this viewer is entitled to. Every released year came
+      through together, so releasing FY2026 would have listed each store twice
+      and ranked the two years against each other.
     */
-    if (!isStaffViewer) {
-      try {
-        const adminClient = createAdminClient();
-        const { data: optedOut } = await adminClient
+    const peerYears = openYears([
+      ...new Set(raw.allBenchmarking.map((b) => b.fiscal_year)),
+    ]).sort((a, b) => b - a);
+    const onScreen = visibleBenchmarking?.fiscal_year;
+    const peerYear =
+      onScreen !== undefined && peerYears.includes(onScreen) ? onScreen : peerYears[0];
+    let peerRows = raw.allBenchmarking.filter((b) => b.fiscal_year === peerYear);
+
+    try {
+      /*
+        Stores that asked to be left out of the comparison entirely. Left out
+        before the projection, because a projected row may no longer say which
+        store it is. A failed read throws: withhold the table rather than send
+        an unfiltered one.
+      */
+      if (!isStaffViewer) {
+        const { data: optedOut, error } = await createAdminClient()
           .from("organizations")
           .select("id")
           .eq("show_in_benchmarking", false);
-        if (optedOut && optedOut.length > 0) {
-          const optedOutIds = new Set(optedOut.map((o) => o.id));
-          visibleAllBenchmarking = (
-            visibleAllBenchmarking as unknown as { organization_id: string }[]
-          ).filter(
-            (b) => !optedOutIds.has(b.organization_id),
-          ) as unknown as typeof visibleAllBenchmarking;
-        }
-      } catch {
-        // Withhold rather than fall back to an unfiltered list: the previous
-        // comment called this non-critical, and it is the opposite.
-        visibleAllBenchmarking = [];
+        if (error) throw error;
+        const optedOutIds = new Set((optedOut ?? []).map((o) => o.id));
+        peerRows = peerRows.filter((b) => !optedOutIds.has(b.organization_id));
       }
+
+      const statementById = await loadStatementParts(createAdminClient(), [
+        ...peerRows,
+        ...(visibleBenchmarking ? [visibleBenchmarking] : []),
+      ]);
+      if (visibleBenchmarking) {
+        benchmarkingFigures = buildOrgPageFigures(
+          visibleBenchmarking,
+          statementById.get(visibleBenchmarking.id),
+        );
+      }
+      // Only what renders, and names only for a viewer entitled to them.
+      visibleAllBenchmarking = projectPeerRows(
+        peerRows as unknown as PeerRowInput[],
+        {
+          nameThem: decision.show === "detail",
+          viewerOrgIds: viewer.viewerOrgIds ?? [],
+          statementById,
+        },
+      );
+    } catch (err) {
+      // Nothing rather than zeros: an empty statement reads as a real answer.
+      console.error("[visibility] benchmarking figures unavailable:", err);
+      visibleBenchmarking = null;
+      benchmarkingFigures = null;
+      benchmarkingIsUnreleased = false;
     }
   }
 
@@ -381,9 +426,8 @@ export async function getOrganizationForViewer(
     brandColors: visibleBrandColors,
     benchmarking: visibleBenchmarking,
     benchmarkingIsUnreleased,
-    benchmarkingYears: (raw.benchmarkingYears ?? []).filter(
-      (y) => y.released || maySeeUnreleased,
-    ),
+    benchmarkingYears: (raw.benchmarkingYears ?? []).filter(mayShowYear),
+    benchmarkingFigures,
     allBenchmarking: visibleAllBenchmarking,
     benchmarkingWithheldReason,
   };
