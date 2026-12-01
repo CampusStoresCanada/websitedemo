@@ -1,3 +1,7 @@
+import type { MergeTarget } from "@/lib/applications/duplicate-orgs";
+import { ORG_TYPE } from "@/lib/constants/org-types";
+import { resolveOptOutScope } from "@/lib/renewal/opt-out-scope";
+
 /**
  * Pure helpers for duplicate-organization matching.
  *
@@ -41,4 +45,65 @@ export function extractDomain(value: string | null | undefined): string | null {
 
   const domain = candidate.split(":")[0].replace(/\.$/, "");
   return DOMAIN_RE.test(domain) ? domain : null;
+}
+
+/** What merging an application into an organization will do about money. */
+export type MergeOutcome =
+  /** A live membership of any status: already billed, so never billed by a merge. */
+  | { kind: "no_invoice" }
+  /** Canceled, but paid coverage is still running: nothing to bill, left as it is. */
+  | { kind: "paid_through"; through: string }
+  /** The applicant paid before applying: that payment is applied, nothing is raised. */
+  | { kind: "settles_payment" }
+  /** No membership on file: it starts one and raises the first invoice. */
+  | { kind: "starts" }
+  /** Canceled with no coverage left: brought back through Revive & bill. */
+  | { kind: "revives" }
+  /** Would bill the wrong amount, so the merge refuses before writing anything. */
+  | { kind: "blocked"; reason: string; needsFte?: true };
+
+/**
+ * The one answer to "what will this merge do?". The review screen prints it
+ * before the press and mergeApplicationIntoOrganization acts on it, so the two
+ * cannot disagree.
+ *
+ * Until 2026-12-01 only a missing status was billed, so a canceled match
+ * counted as already billed: BMF and Coast Mountain College were merged,
+ * approved, and never asked for a cent.
+ */
+export function mergeOutcome(
+  match: Pick<MergeTarget, "name" | "type" | "membershipStatus" | "membershipExpiresAt" | "fte">,
+  application: { type: "member" | "partner"; prepaid: boolean },
+  today: string = new Date().toISOString().split("T")[0]
+): MergeOutcome {
+  if (application.prepaid) return { kind: "settles_payment" };
+  if (match.membershipStatus !== null && match.membershipStatus !== "canceled") {
+    return { kind: "no_invoice" };
+  }
+  if (match.membershipStatus === "canceled" && match.membershipExpiresAt) {
+    const { coverageInForce } = resolveOptOutScope(match.membershipExpiresAt, today);
+    if (coverageInForce) return { kind: "paid_through", through: match.membershipExpiresAt };
+  }
+
+  // From here the merge bills.
+  const billedAs = application.type === "member" ? ORG_TYPE.member : ORG_TYPE.vendorPartner;
+  const onFileAs =
+    match.type === ORG_TYPE.member || match.type === ORG_TYPE.vendorPartner ? match.type : null;
+  if (onFileAs && onFileAs !== billedAs) {
+    return {
+      kind: "blocked",
+      reason: `${match.name} is on file as a ${onFileAs}, but this is a ${billedAs} application. Merging would bill the wrong program.`,
+    };
+  }
+  // With no FTE the pricing policy falls back to the highest tier ($1,000), and
+  // nobody is told. A school that left years ago is the likeliest to have none.
+  if (billedAs === ORG_TYPE.member && match.fte === null) {
+    return {
+      kind: "blocked",
+      reason: `${match.name} has no Student FTE on file, so it would be billed at the highest tier. Add its FTE before merging.`,
+      needsFte: true,
+    };
+  }
+
+  return { kind: match.membershipStatus === null ? "starts" : "revives" };
 }

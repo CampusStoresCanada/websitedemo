@@ -43,7 +43,10 @@ import {
   findDuplicateOrganizations,
   UNPAID_INVOICE_STATUSES,
   type DuplicateOrgMatch,
+  type MergeTarget,
 } from "@/lib/applications/duplicate-orgs";
+import { mergeOutcome } from "@/lib/applications/duplicate-match";
+import { reviveMembershipToGrace } from "@/lib/actions/renewal";
 import { raiseAlertIfNotOpen, resolveAlertsByRuleKey } from "@/lib/ops/alerts";
 import { logAuditEventSafe } from "@/lib/ops/audit";
 import { revalidatePath } from "next/cache";
@@ -84,7 +87,7 @@ export interface PartnerApplicationData {
 
 // findDuplicateOrganizations and DuplicateOrgMatch live in
 // lib/applications/duplicate-orgs.ts, shared with adding a prospect company.
-export type { DuplicateOrgMatch } from "@/lib/applications/duplicate-orgs";
+export type { DuplicateOrgMatch, MergeTarget } from "@/lib/applications/duplicate-orgs";
 
 // ─────────────────────────────────────────────────────────────────
 // Possible-duplicate hold
@@ -643,7 +646,13 @@ export async function approveApplication(
      */
     duesOnConferenceInvoice?: boolean;
   }
-): Promise<{ success: boolean; error?: string; duplicates?: DuplicateOrgMatch[] }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  /** Approved, but something still needs doing: the first invoice failed. */
+  warning?: string;
+  duplicates?: MergeTarget[];
+}> {
   const auth = await requireAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
   const userId = auth.ctx.userId;
@@ -830,6 +839,7 @@ export async function approveApplication(
     app.paid_at && app.paid_booth_entity_id && app.paid_conference_id
   );
   let stripeInvoiceUrl = "";
+  let warning: string | undefined;
   // Populated below for the pay-first case — used to make the welcome email
   // (step 6) say what they actually paid for, instead of a bare "you're paid".
   let paidBoothLabel: string | null = null;
@@ -892,7 +902,11 @@ export async function approveApplication(
       console.error(`approveApplication: could not move ${org.id} to grace: ${moved.error}`);
     }
   } else {
-    stripeInvoiceUrl = await invoiceFirstMembershipPeriod(org.id, app.applicant_email, options?.invoiceDueDate);
+    const invoiced = await invoiceFirstMembershipPeriod(org.id, app.applicant_email, options?.invoiceDueDate);
+    stripeInvoiceUrl = invoiced.payUrl;
+    if (invoiced.error) {
+      warning = `${orgName} is approved, but the invoice failed: ${invoiced.error} Retry it with Revive & bill on their row in Renewals.`;
+    }
   }
 
   // 6. Give the applicant their admin login, linked to the contact from step
@@ -972,21 +986,22 @@ export async function approveApplication(
   }
 
   revalidateApplicationSurfaces();
-  return { success: true };
+  return { success: true, warning };
 }
 
 /**
  * Raise and send the first dues invoice for an org that is joining, not
  * renewing. Shared by approveApplication and by a merge into an existing org
  * that holds no membership, so a returning school is priced exactly like a new
- * one. Returns the Stripe hosted URL, or "" if invoicing failed (non-fatal:
- * the approval email then points at /org/billing instead).
+ * one. Returns the Stripe hosted URL. A failure is not fatal to the approval,
+ * but the caller has to show `error` to whoever pressed the button: until
+ * 2026-12-01 it was only logged, and they were told it worked.
  */
 async function invoiceFirstMembershipPeriod(
   orgId: string,
   applicantEmail: string | null,
   dueDate?: string
-): Promise<string> {
+): Promise<{ payUrl: string; error?: string }> {
   try {
     // A brand-new org joining within the pre-renewal skip-stub window
     // isn't worth billing a small prorated stub for the dying cycle's
@@ -1012,15 +1027,31 @@ async function invoiceFirstMembershipPeriod(
     // from the invoice id opens "Invoice not found" (Red River College got
     // exactly that in its approval email, 2026-10-30).
     const sent = await finalizeAndSendInvoice(invoice.id);
-    // The approval email hands the applicant this link directly, so they are
-    // the payer: put them on the org's Stripe customer for the receipt.
-    if (applicantEmail) await setInvoicePayer(invoice.id, applicantEmail);
-    return sent.hostedInvoiceUrl ?? "";
+    if (sent.success && applicantEmail) await makeApplicantThePayer(invoice.id, applicantEmail);
+    return { payUrl: sent.hostedInvoiceUrl ?? "", error: sent.success ? undefined : asSentence(sent.error) };
   } catch (err) {
     console.error("Invoice creation failed:", err);
-    // Non-fatal — admin can manually create invoice
-    return "";
+    // Non-fatal — the org is in, and Revive & bill raises the invoice.
+    return { payUrl: "", error: asSentence(err instanceof Error ? err.message : undefined) };
   }
+}
+
+/**
+ * The approval email hands the applicant the pay link directly, so they are the
+ * payer: put them on the org's Stripe customer for the receipt. The invoice is
+ * already out by now, so a failure here must not read as a failed invoice.
+ */
+async function makeApplicantThePayer(invoiceId: string, email: string): Promise<void> {
+  try {
+    await setInvoicePayer(invoiceId, email);
+  } catch (err) {
+    console.error(`Could not put ${email} on invoice ${invoiceId} as the payer:`, err);
+  }
+}
+
+/** An error message as a sentence, so another can follow it on screen. */
+function asSentence(message: string | undefined): string {
+  return `${(message || "unknown error").trim().replace(/\.+$/, "")}.`;
 }
 
 async function sendApplicationApprovedEmail(
@@ -1054,19 +1085,34 @@ async function sendApplicationApprovedEmail(
 // login access. A pre-paid booth purchase attached to the application is
 // still fulfilled, since that's honoring money already collected.
 //
-// Whether it bills depends on the matched org. One that already holds a
-// membership (any status) is already billed, so the merge never invoices it.
-// One that holds NO membership — a former member that left before the
-// software, sitting on file as a Non-Member — is joining, so it gets the
-// same membership start, first invoice and approval email as
-// approveApplication. Red River College (2026-10) is the case: the merge
-// left it with a login and nothing to pay, and no other button could start
-// a membership from no status.
+// Whether it bills depends on the matched org; mergeOutcome
+// (lib/applications/duplicate-match.ts) decides, and the review screen prints
+// the same answer before the press:
+//
+//   - Any live membership is already billed, so the merge never invoices it.
+//   - One that holds NO membership — a former member that left before the
+//     software, sitting on file as a Non-Member — is joining, so it gets the
+//     same membership start, first invoice and approval email as
+//     approveApplication. Red River College (2026-10) is the case: the merge
+//     left it with a login and nothing to pay, and no other button could start
+//     a membership from no status.
+//   - A canceled one with no coverage left is coming back, so it goes through
+//     Revive & bill (reviveMembershipToGrace): un-archived, moved to grace,
+//     billed a full year, and the applicant gets the pay link. BMF and Coast
+//     Mountain College (2026-11) were merged as "already billed" instead, and
+//     got neither a membership nor an invoice.
+//   - A member with no FTE on file is refused before anything is written,
+//     rather than billed at the fallback price.
 
 export async function mergeApplicationIntoOrganization(
   applicationId: string,
   targetOrgId: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  /** Merged, but something still needs doing: the invoice failed. */
+  warning?: string;
+}> {
   const auth = await requireSuperAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
   const userId = auth.ctx.userId;
@@ -1104,6 +1150,18 @@ export async function mergeApplicationIntoOrganization(
     };
   }
 
+  const applicationType = app.application_type as "member" | "partner";
+  const isPaidFirstBoothApplication = Boolean(
+    app.paid_at && app.paid_booth_entity_id && app.paid_conference_id
+  );
+  const outcome = mergeOutcome(target, {
+    type: applicationType,
+    prepaid: isPaidFirstBoothApplication,
+  });
+  if (outcome.kind === "blocked") {
+    return { success: false, error: outcome.reason };
+  }
+
   // 1. Refresh the existing org's profile with the application's
   // submitted details. Only fields the application actually provided are
   // touched — billing/system fields (Stripe id, membership status, slug,
@@ -1123,17 +1181,18 @@ export async function mergeApplicationIntoOrganization(
   setIfPresent("company_description", appData.company_description as string);
   setIfPresent("email", app.applicant_email as string);
 
-  // A target with no membership is joining. Its type has to be set before the
-  // status transition below: the RPC only mirrors a memberships row for a
-  // Member / Vendor Partner org, and the invoice is priced off the type.
-  const applicationType = app.application_type as "member" | "partner";
+  // A target with no membership is joining, and a canceled one with nothing
+  // paid is coming back. Its type has to be set before the status transition
+  // below: the RPC only mirrors a memberships row for a Member / Vendor Partner
+  // org, and the invoice is priced off the type. (A canceled org kept as a
+  // prospect is the one whose type is neither.)
   const startsMembership = target.membershipStatus === null;
-  const isPaidFirstBoothApplication = Boolean(
-    app.paid_at && app.paid_booth_entity_id && app.paid_conference_id
-  );
-  if (startsMembership) {
+  const revivesMembership = outcome.kind === "revives";
+  if (startsMembership || revivesMembership) {
     profileUpdate.type = applicationType === "member" ? "Member" : "Vendor Partner";
   }
+  // Archived and billed is hidden and owing. Revive & bill clears it itself.
+  if (startsMembership && target.archivedAt) profileUpdate.archived_at = null;
 
   const { error: updateOrgError } = await db
     .from("organizations")
@@ -1146,7 +1205,11 @@ export async function mergeApplicationIntoOrganization(
   }
 
   if (startsMembership) {
-    const transitionMetadata = { application_id: applicationId, previous_type: target.type };
+    const transitionMetadata = {
+      application_id: applicationId,
+      previous_type: target.type,
+      ...(target.archivedAt ? { unarchived_from: target.archivedAt } : {}),
+    };
     const applied = await transitionMembershipState(
       targetOrgId,
       "applied",
@@ -1189,6 +1252,34 @@ export async function mergeApplicationIntoOrganization(
     }
   }
 
+  // Set when this merge billed and the bill failed. The merge stands: the org is
+  // back, and Revive & bill on its Renewals row raises the invoice.
+  let invoiceError: string | undefined;
+  let stripeInvoiceUrl = "";
+
+  // Before the application is marked approved: if the org can't be brought
+  // back, the merge stops here and can be pressed again. Also before step 6, so
+  // the applicant isn't an admin yet when the invoice email goes to the admins:
+  // theirs is the approval email, with the same pay link.
+  if (revivesMembership) {
+    const revived = await reviveMembershipToGrace(
+      targetOrgId,
+      `Returning applicant: application ${applicationId} merged into this organization`
+    );
+    if (!revived.movedToGrace) {
+      return {
+        success: false,
+        error: `Failed to bring ${target.name} back: ${revived.error ?? "unknown error"}`,
+      };
+    }
+    stripeInvoiceUrl = revived.invoiceUrl ?? "";
+    if (!revived.success) {
+      invoiceError = asSentence(revived.invoiceError);
+    } else if (revived.invoiceId && app.applicant_email) {
+      await makeApplicantThePayer(revived.invoiceId, app.applicant_email);
+    }
+  }
+
   // 2. Link the application to the existing org instead of a new one.
   await db
     .from("signup_applications")
@@ -1197,7 +1288,13 @@ export async function mergeApplicationIntoOrganization(
       status: "approved",
       reviewed_by: userId,
       reviewed_at: new Date().toISOString(),
-      review_notes: `Merged into existing organization "${target.name}" (${targetOrgId}) by admin ${userId} — duplicate match on: ${target.matchReasons.join(", ")}. ${startsMembership ? "Org held no membership, so membership started and first invoice raised." : "No new invoice generated."}`,
+      review_notes: `Merged into existing organization "${target.name}" (${targetOrgId}) by admin ${userId} — duplicate match on: ${target.matchReasons.join(", ")}. ${
+        outcome.kind === "revives"
+          ? `Org was canceled with no paid coverage, so it was moved to grace${invoiceError ? ", but its invoice failed" : " and billed"}.`
+          : outcome.kind === "starts"
+            ? "Org held no membership, so membership started and first invoice raised."
+            : "No new invoice generated."
+      }`,
       updated_at: new Date().toISOString(),
     })
     .eq("id", applicationId);
@@ -1215,7 +1312,9 @@ export async function mergeApplicationIntoOrganization(
   await withdrawVoteForApplication(
     applicationId,
     userId,
-    `Application merged into existing organization "${target.name}" — already an approved partner, so no board decision was required.`
+    revivesMembership
+      ? `Application merged into existing organization "${target.name}", which was canceled and has been brought back, so no new organization was approved.`
+      : `Application merged into existing organization "${target.name}" — already an approved partner, so no board decision was required.`
   );
 
   // 3. Record/refresh the applicant as a known contact on the org.
@@ -1251,7 +1350,6 @@ export async function mergeApplicationIntoOrganization(
   // 5. Honor a pre-paid booth purchase carried on the application, if any.
   // This fulfills money already collected — not a new charge — so it runs
   // on every merge.
-  let stripeInvoiceUrl = "";
   if (isPaidFirstBoothApplication) {
     // Non-null: isPaidFirstBoothApplication already confirmed both are set.
     const paidBoothEntityId = app.paid_booth_entity_id!;
@@ -1294,10 +1392,12 @@ export async function mergeApplicationIntoOrganization(
       // Non-fatal — admin can reconcile manually; the org and payment record still exist.
     }
   } else if (startsMembership) {
-    stripeInvoiceUrl = await invoiceFirstMembershipPeriod(targetOrgId, app.applicant_email);
+    const invoiced = await invoiceFirstMembershipPeriod(targetOrgId, app.applicant_email);
+    stripeInvoiceUrl = invoiced.payUrl;
+    invoiceError = invoiced.error;
   }
-  // Otherwise no invoice: the org already holds a membership, so it is
-  // already billed and a merge must not charge it again.
+  // Otherwise no invoice here: a returning org was billed above, and any other
+  // already holds a membership, so a merge must not charge it again.
 
   // 6. Grant login access. Reuse an existing auth account for this email
   // if one already exists (common — the merged org's real admin likely
@@ -1344,8 +1444,11 @@ export async function mergeApplicationIntoOrganization(
   }
 
   // 7. Approval email with the payment link, on the same terms as
-  // approveApplication's step 7.
-  if (startsMembership && app.applicant_email && !isPaidFirstBoothApplication) {
+  // approveApplication's step 7. Not when the invoice failed: it asks for
+  // payment, and there is nothing to pay. Retrying the invoice emails every org
+  // admin, and step 6 just made the applicant one.
+  const billed = (startsMembership || revivesMembership) && !isPaidFirstBoothApplication;
+  if (billed && !invoiceError && app.applicant_email) {
     await sendApplicationApprovedEmail(
       app.applicant_email,
       app.applicant_name,
@@ -1355,7 +1458,12 @@ export async function mergeApplicationIntoOrganization(
   }
 
   revalidateApplicationSurfaces();
-  return { success: true };
+  return {
+    success: true,
+    warning: invoiceError
+      ? `Merged into ${target.name}, but the invoice failed: ${invoiceError} No approval email was sent. Retry with Revive & bill on their row in Renewals, which emails the invoice.`
+      : undefined,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────

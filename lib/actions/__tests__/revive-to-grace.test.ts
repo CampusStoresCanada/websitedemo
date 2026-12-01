@@ -18,6 +18,7 @@ const {
   finalizeAndSendInvoiceMock,
   computeNewExpiresAtMock,
   stripeRetrieveMock,
+  logAuditEventSafeMock,
 } = vi.hoisted(() => ({
   requireAuthenticatedMock: vi.fn(),
   isGlobalAdminMock: vi.fn(),
@@ -27,6 +28,7 @@ const {
   finalizeAndSendInvoiceMock: vi.fn(),
   computeNewExpiresAtMock: vi.fn(),
   stripeRetrieveMock: vi.fn(),
+  logAuditEventSafeMock: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/guards", () => ({
@@ -53,6 +55,7 @@ vi.mock("@/lib/policy/engine", () => ({
   getEffectivePolicy: vi.fn(),
   getRenewalConfig: vi.fn(),
 }));
+vi.mock("@/lib/ops/audit", () => ({ logAuditEventSafe: logAuditEventSafeMock }));
 vi.mock("@/lib/comms/send", () => ({ sendTransactional: vi.fn() }));
 vi.mock("@/lib/renewal/jobs", () => ({ resolveRenewalRecipients: vi.fn() }));
 vi.mock("@/lib/renewal/opt-out-scope", () => ({ resolveOptOutScope: vi.fn() }));
@@ -64,12 +67,20 @@ const ORG = "org-mohawk";
 /** Serves the organizations read plus the tables the billing step touches. */
 function dbReturning(
   org: Record<string, unknown>,
-  opts: { existingInvoice?: Record<string, unknown> | null } = {}
+  opts: { existingInvoice?: Record<string, unknown> | null; unarchiveError?: string } = {}
 ) {
+  const orgUpdates: Record<string, unknown>[] = [];
   return {
+    orgUpdates,
     from: (table: string) => {
       if (table === "organizations") {
         return {
+          update: (values: Record<string, unknown>) => {
+            orgUpdates.push(values);
+            return {
+              eq: async () => ({ error: opts.unarchiveError ? { message: opts.unarchiveError } : null }),
+            };
+          },
           select: () => ({
             eq: () => ({ single: async () => ({ data: org, error: null }) }),
           }),
@@ -194,9 +205,67 @@ describe("reviveMembershipToGrace", () => {
     const result = await reviveMembershipToGrace(ORG, "Reason");
 
     expect(result.success).toBe(false);
+    // Moved but unbilled is not the same failure as never moved.
+    expect(result.movedToGrace).toBe(true);
     expect(result.error).toMatch(/Moved to grace, but the invoice failed/i);
     expect(result.error).toMatch(/Stripe timeout/);
     expect(transitionMembershipStateMock).toHaveBeenCalled();
+  });
+
+  it("un-archives an org it brings back, so it is not billed while hidden", async () => {
+    const db = dbReturning({
+      id: ORG,
+      name: "BMF",
+      membership_status: "canceled",
+      membership_expires_at: null,
+      archived_at: "2026-09-14T00:00:00Z",
+    });
+    createAdminClientMock.mockReturnValue(db);
+
+    const result = await reviveMembershipToGrace(ORG, "Returning applicant");
+
+    expect(result).toMatchObject({ success: true, movedToGrace: true, invoiceId: "inv-1" });
+    expect(db.orgUpdates).toEqual([expect.objectContaining({ archived_at: null })]);
+    expect(logAuditEventSafeMock).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "organization_unarchived", entityId: ORG, actorId: "steve" })
+    );
+  });
+
+  it("neither moves nor bills an org it could not un-archive", async () => {
+    createAdminClientMock.mockReturnValue(
+      dbReturning(
+        {
+          id: ORG,
+          name: "BMF",
+          membership_status: "canceled",
+          membership_expires_at: null,
+          archived_at: "2026-09-14T00:00:00Z",
+        },
+        { unarchiveError: "timeout" }
+      )
+    );
+
+    const result = await reviveMembershipToGrace(ORG, "Returning applicant");
+
+    expect(result).toEqual({ success: false, error: "Could not un-archive BMF: timeout" });
+    expect(transitionMembershipStateMock).not.toHaveBeenCalled();
+    expect(createProgramInvoiceMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves an org that was never archived alone", async () => {
+    const db = dbReturning({
+      id: ORG,
+      name: "Mohawk",
+      membership_status: "canceled",
+      membership_expires_at: null,
+      archived_at: null,
+    });
+    createAdminClientMock.mockReturnValue(db);
+
+    await reviveMembershipToGrace(ORG, "Rejoining");
+
+    expect(db.orgUpdates).toEqual([]);
+    expect(logAuditEventSafeMock).not.toHaveBeenCalled();
   });
 
   it("admits a newly approved partner into grace, billing them with the invoice approval already sent", async () => {

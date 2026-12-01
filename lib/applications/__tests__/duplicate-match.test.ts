@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractDomain } from "@/lib/applications/duplicate-match";
+import { extractDomain, mergeOutcome } from "@/lib/applications/duplicate-match";
 
 describe("extractDomain", () => {
   // The regression this guard exists for. A partner submitted "N/A" as their
@@ -45,5 +45,73 @@ describe("extractDomain", () => {
     expect(extractDomain(undefined)).toBeNull();
     expect(extractDomain("")).toBeNull();
     expect(extractDomain("   ")).toBeNull();
+  });
+});
+
+describe("mergeOutcome", () => {
+  const TODAY = "2026-12-01";
+  const partner = { name: "BMF", type: "Vendor Partner", membershipExpiresAt: null, fte: null };
+  const member = { name: "Coast Mountain", type: "Member", membershipExpiresAt: null, fte: 1200 };
+  const asPartner = { type: "partner" as const, prepaid: false };
+  const asMember = { type: "member" as const, prepaid: false };
+
+  it("brings back and bills a canceled org with no coverage", () => {
+    expect(mergeOutcome({ ...partner, membershipStatus: "canceled" }, asPartner, TODAY).kind).toBe("revives");
+    expect(mergeOutcome({ ...member, membershipStatus: "canceled" }, asMember, TODAY).kind).toBe("revives");
+    expect(
+      mergeOutcome(
+        { ...partner, membershipStatus: "canceled", membershipExpiresAt: "2026-11-30" },
+        asPartner,
+        TODAY
+      ).kind
+    ).toBe("revives");
+  });
+
+  it("never bills a live membership, whatever its status", () => {
+    for (const membershipStatus of ["applied", "approved", "active", "grace", "locked", "reactivated"]) {
+      expect(mergeOutcome({ ...partner, membershipStatus }, asPartner, TODAY)).toEqual({ kind: "no_invoice" });
+      // Not even refused over a missing FTE: nothing is being priced.
+      expect(mergeOutcome({ ...member, fte: null, membershipStatus }, asMember, TODAY)).toEqual({
+        kind: "no_invoice",
+      });
+    }
+  });
+
+  it("does not bill a canceled org whose paid coverage is still running, up to its last day", () => {
+    for (const membershipExpiresAt of ["2027-08-31", TODAY]) {
+      expect(
+        mergeOutcome({ ...partner, membershipStatus: "canceled", membershipExpiresAt }, asPartner, TODAY)
+      ).toEqual({ kind: "paid_through", through: membershipExpiresAt });
+    }
+  });
+
+  it("settles a pre-paid application rather than billing it", () => {
+    expect(
+      mergeOutcome({ ...partner, membershipStatus: "canceled" }, { type: "partner", prepaid: true }, TODAY).kind
+    ).toBe("settles_payment");
+  });
+
+  it("refuses a member with no FTE rather than billing the top tier, but not a partner", () => {
+    for (const membershipStatus of ["canceled", null]) {
+      const outcome = mergeOutcome({ ...member, fte: null, membershipStatus }, asMember, TODAY);
+      expect(outcome.kind).toBe("blocked");
+      expect(outcome.kind === "blocked" && outcome.reason).toMatch(/no Student FTE/);
+      // The review screen offers the FTE field on this, and only this, refusal.
+      expect(outcome.kind === "blocked" && outcome.needsFte).toBe(true);
+    }
+    expect(mergeOutcome({ ...partner, membershipStatus: "canceled" }, asPartner, TODAY).kind).toBe("revives");
+  });
+
+  it("refuses to bill a former member as a partner, or the reverse", () => {
+    expect(mergeOutcome({ ...member, membershipStatus: "canceled" }, asPartner, TODAY).kind).toBe("blocked");
+    expect(
+      mergeOutcome({ ...partner, fte: 900, membershipStatus: "canceled" }, asMember, TODAY).kind
+    ).toBe("blocked");
+  });
+
+  it("lets a former partner kept as a prospect come back", () => {
+    expect(
+      mergeOutcome({ ...partner, type: "Prospective Partner", membershipStatus: "canceled" }, asPartner, TODAY).kind
+    ).toBe("revives");
   });
 });

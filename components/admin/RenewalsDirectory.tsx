@@ -357,11 +357,14 @@ function RestoreButton({ row }: { row: RenewalDirectoryRow }) {
 function ReviveToGraceButton({ row }: { row: RenewalDirectoryRow }) {
   if (hasCoverageInForce(row)) return null;
 
-  // Cancelled rows are the ordinary case. Grace rows with no invoice at all
-  // are the stranded ones: revived by the first version of this button, which
-  // moved them without billing and in doing so hid the Renew Now card that
-  // could have. Offering it here is how they get finished.
-  const isStrandedInGrace = row.membershipStatus === "grace" && row.invoiceStatus === null;
+  // Cancelled rows are the ordinary case. Grace rows whose newest dues invoice
+  // is not asking for money are the stranded ones: moved to grace, but the
+  // invoice failed. Offering it here is how they get finished, and where a merge
+  // whose invoice failed sends staff. An older invoice doesn't count: nearly
+  // every canceled partner has a voided one, and it used to hide this button.
+  const isStrandedInGrace =
+    row.membershipStatus === "grace" &&
+    !["invoiced", "pending_settlement", "overdue", "failed"].includes(row.invoiceStatus ?? "");
   // A new partner approved but not yet paid, when CSC has agreed they pay
   // later: grace lets them in now and holds until their invoice falls due.
   const isApproved = row.membershipStatus === "approved";

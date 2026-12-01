@@ -351,7 +351,16 @@ export async function reviveMembership(
 export async function reviveMembershipToGrace(
   orgId: string,
   reason: string
-): Promise<{ success: boolean; error?: string; invoiceUrl?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  invoiceUrl?: string;
+  invoiceId?: string;
+  /** In grace now. Set on a failure too, when only the billing half failed. */
+  movedToGrace?: boolean;
+  /** Why the billing half failed, without the advice `error` carries. */
+  invoiceError?: string;
+}> {
   const auth = await requireAuthenticated();
   if (!auth.ok) {
     return { success: false, error: auth.error };
@@ -371,7 +380,7 @@ export async function reviveMembershipToGrace(
 
   const { data: org, error: orgErr } = await db
     .from("organizations")
-    .select("id, name, membership_status, membership_expires_at")
+    .select("id, name, membership_status, membership_expires_at, archived_at")
     .eq("id", orgId)
     .single();
 
@@ -418,6 +427,28 @@ export async function reviveMembershipToGrace(
     };
   }
 
+  // An org on its way back is not archived. Left set, it is billed while hidden
+  // from the renewals directory and the active listings, so nobody can see it
+  // owes or retry the invoice. Payment clears it too (activateMembershipRenewal),
+  // but that is after the point someone needs to find it. Before the move, so a
+  // failure here leaves nothing half done.
+  if (org.archived_at) {
+    const { error: unarchiveErr } = await db
+      .from("organizations")
+      .update({ archived_at: null, updated_at: new Date().toISOString() })
+      .eq("id", orgId);
+    if (unarchiveErr) {
+      return { success: false, error: `Could not un-archive ${org.name}: ${unarchiveErr.message}` };
+    }
+    await logAuditEventSafe({
+      action: "organization_unarchived",
+      entityType: "organization",
+      entityId: orgId,
+      actorId: ctx.userId,
+      details: { name: org.name, reason: trimmedReason, archived_at: org.archived_at },
+    });
+  }
+
   // Move them first. It is the cheap, reversible half, and an invoice raised
   // against a still-`canceled` org would be the misleading order.
   if (org.membership_status === "canceled" || org.membership_status === "approved") {
@@ -454,11 +485,18 @@ export async function reviveMembershipToGrace(
     // something that never started.
     return {
       success: false,
+      movedToGrace: true,
+      invoiceError: invoiceResult.error ?? "unknown error",
       error: `Moved to grace, but the invoice failed: ${invoiceResult.error ?? "unknown error"}. Click again to retry billing.`,
     };
   }
 
-  return { success: true, invoiceUrl: invoiceResult.invoiceUrl };
+  return {
+    success: true,
+    movedToGrace: true,
+    invoiceUrl: invoiceResult.invoiceUrl,
+    invoiceId: invoiceResult.invoiceId,
+  };
 }
 
 type OpenDuesInvoice = { id: string; stripe_invoice_id: string | null; status: string };
@@ -528,15 +566,17 @@ async function issueRenewalInvoice(params: {
   currentExpiresAt: string | null;
   actorId: string | null;
   reason: string;
-}): Promise<{ success: boolean; error?: string; invoiceUrl?: string }> {
+}): Promise<{ success: boolean; error?: string; invoiceUrl?: string; invoiceId?: string }> {
   const { db, orgId, currentExpiresAt, actorId, reason } = params;
 
   try {
     const existingInvoice = await findOpenDuesInvoice(db, orgId);
 
     let stripeInvoiceId: string | null;
+    let invoiceId: string;
 
     if (existingInvoice) {
+      invoiceId = existingInvoice.id;
       stripeInvoiceId = existingInvoice.stripe_invoice_id;
       if (existingInvoice.status === "draft" && stripeInvoiceId) {
         await finalizeAndSendInvoice(existingInvoice.id);
@@ -552,6 +592,7 @@ async function issueRenewalInvoice(params: {
       });
 
       await finalizeAndSendInvoice(invoice.id);
+      invoiceId = invoice.id;
       stripeInvoiceId = invoice.stripe_invoice_id;
 
       await db.from("renewal_events").insert({
@@ -576,7 +617,7 @@ async function issueRenewalInvoice(params: {
     }
 
     const stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
-    return { success: true, invoiceUrl: stripeInvoice.hosted_invoice_url ?? undefined };
+    return { success: true, invoiceId, invoiceUrl: stripeInvoice.hosted_invoice_url ?? undefined };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "Unknown error" };
   }

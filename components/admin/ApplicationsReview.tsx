@@ -10,7 +10,9 @@ import {
   clearApplicationDuplicateHold,
   deletePendingApplication,
 } from "@/lib/actions/applications";
-import type { DuplicateOrgMatch } from "@/lib/actions/applications";
+import { updateField } from "@/lib/actions/update-field";
+import type { MergeTarget } from "@/lib/actions/applications";
+import { mergeOutcome, type MergeOutcome } from "@/lib/applications/duplicate-match";
 import { parseUTC } from "@/lib/utils";
 import { BoardVoteStatus, type BoardVoteSummary } from "@/components/admin/BoardVoteStatus";
 import type { Json } from "@/lib/database.types";
@@ -30,6 +32,8 @@ interface Application {
   paid_at: string | null;
   paid_amount_cents: number | null;
   paid_for: string | null;
+  paid_booth_entity_id: string | null;
+  paid_conference_id: string | null;
   duplicate_hold_at: string | null;
   duplicate_matches: Json;
   duplicate_cleared_at: string | null;
@@ -52,6 +56,28 @@ function heldMatches(app: Application): Array<{ name?: string; matchReasons?: st
 
 function formatCentsDisplay(cents: number): string {
   return (cents / 100).toLocaleString("en-CA", { style: "currency", currency: "CAD" });
+}
+
+/** What pressing Merge does about money, from the same answer the merge acts on. */
+function describeMergeBilling(
+  outcome: Exclude<MergeOutcome, { kind: "blocked" }>,
+  match: MergeTarget,
+  app: Application
+): string {
+  const applicant = app.applicant_name || "the applicant";
+  const program = app.application_type === "partner" ? "Vendor Partner" : "Member";
+  switch (outcome.kind) {
+    case "no_invoice":
+      return `No invoice: ${match.name} already holds a membership (${match.membershipStatus}).`;
+    case "paid_through":
+      return `No invoice: ${match.name} is canceled but paid through ${outcome.through}. It stays canceled${match.archivedAt ? " and archived" : ""}.`;
+    case "settles_payment":
+      return `No invoice: ${applicant} already paid, and that payment is applied to ${match.name}.`;
+    case "starts":
+      return `Sends an invoice: ${match.name} holds no membership, so this makes it a ${program}, raises its first invoice and emails ${applicant} the approval with the pay link.`;
+    case "revives":
+      return `Sends an invoice: ${match.name} is canceled with no paid coverage, so this ${match.archivedAt ? "un-archives it, " : ""}moves it to grace as a ${program}, bills this year's dues in full (no proration) and emails ${applicant} the approval with the pay link.`;
+  }
 }
 
 const STATUS_BADGES: Record<string, { label: string; className: string }> = {
@@ -100,7 +126,7 @@ export function ApplicationsReview({
   const [duesOnConference, setDuesOnConference] = useState<Record<string, boolean>>({});
   const [duplicateWarning, setDuplicateWarning] = useState<{
     id: string;
-    matches: DuplicateOrgMatch[];
+    matches: MergeTarget[];
   } | null>(null);
   const [fastTrackConfirmId, setFastTrackConfirmId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -161,6 +187,7 @@ export function ApplicationsReview({
     }
 
     // Update local state
+    if (result.warning) setError(result.warning);
     setDuplicateWarning(null);
     setApplications((prev) =>
       prev.map((a) => (a.id === id ? { ...a, status: "approved" } : a))
@@ -239,6 +266,37 @@ export function ApplicationsReview({
     router.refresh();
   }
 
+  // A member is priced on its FTE, and a school back after years often has none.
+  // Saved through the same write as the org page's FTE, then the card re-reads
+  // it and the merge opens. Asked here because an archived org has no page.
+  async function handleSaveFte(id: string, match: MergeTarget, fte: number) {
+    setError(null);
+    setActionLoading(id);
+
+    const result = await updateField({
+      table: "organizations",
+      column: "fte",
+      entityId: match.id,
+      newValue: fte,
+      entityDisplayName: match.name,
+      pageHref: "/admin/applications",
+    });
+
+    setActionLoading(null);
+
+    if (!result.success) {
+      setError(result.error || "Failed to save the FTE");
+      return;
+    }
+
+    setDuplicateWarning((prev) =>
+      prev && {
+        ...prev,
+        matches: prev.matches.map((m) => (m.id === match.id ? { ...m, fte } : m)),
+      }
+    );
+  }
+
   async function handleMerge(id: string, targetOrgId: string) {
     setError(null);
     setActionLoading(id);
@@ -252,6 +310,7 @@ export function ApplicationsReview({
       return;
     }
 
+    if (result.warning) setError(result.warning);
     setDuplicateWarning(null);
     setApplications((prev) =>
       prev.map((a) => (a.id === id ? { ...a, status: "approved" } : a))
@@ -376,6 +435,7 @@ export function ApplicationsReview({
                           onConfirmApproveAnyway={() => handleApprove(app.id, true)}
                           onCancelDuplicateWarning={() => setDuplicateWarning(null)}
                           onMerge={(targetOrgId) => handleMerge(app.id, targetOrgId)}
+                          onSaveFte={(match, fte) => handleSaveFte(app.id, match, fte)}
                           onStartReject={() => setRejectingId(app.id)}
                           onCancelReject={() => {
                             setRejectingId(null);
@@ -492,6 +552,7 @@ function ExpandedView({
   onConfirmApproveAnyway,
   onCancelDuplicateWarning,
   onMerge,
+  onSaveFte,
   onStartReject,
   onCancelReject,
   onReject,
@@ -514,7 +575,7 @@ function ExpandedView({
   actionLoading: string | null;
   rejectingId: string | null;
   rejectReason: string;
-  duplicateWarning: DuplicateOrgMatch[] | null;
+  duplicateWarning: MergeTarget[] | null;
   isFastTrackConfirming: boolean;
   isSuperAdmin: boolean;
   boardVote: BoardVoteSummary | null;
@@ -526,6 +587,7 @@ function ExpandedView({
   onConfirmApproveAnyway: () => void;
   onCancelDuplicateWarning: () => void;
   onMerge: (targetOrgId: string) => void;
+  onSaveFte: (match: MergeTarget, fte: number) => void;
   onStartReject: () => void;
   onCancelReject: () => void;
   onReject: () => void;
@@ -553,6 +615,7 @@ function ExpandedView({
     (app.status === "pending_review" || app.status === "pending_verification") &&
     !app.paid_at &&
     !boardVote;
+  const paidFirst = Boolean(app.paid_at && app.paid_booth_entity_id && app.paid_conference_id);
   const onDuplicateHold = isOnDuplicateHold(app);
   const holdMatches = heldMatches(app);
 
@@ -689,53 +752,95 @@ function ExpandedView({
             {duplicateWarning.length > 1 ? "s" : ""} found
           </p>
           <div className="space-y-2">
-            {duplicateWarning.map((match) => (
-              <div
-                key={match.id}
-                className="p-2.5 bg-white rounded-md border border-amber-200 text-sm"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-gray-900">{match.name}</span>
-                  <span className="text-xs text-gray-500">
-                    {match.type ?? "—"} · {match.membershipStatus ?? "no status"}
-                  </span>
-                </div>
-                {(match.email || match.website) && (
-                  <p className="text-xs text-gray-500">
-                    {[match.email, match.website].filter(Boolean).join(" · ")}
-                  </p>
-                )}
-                <p className="text-xs text-gray-500 mt-1">
-                  Matched on: {match.matchReasons.join(", ")}
-                </p>
-                {(match.hasOutstandingInvoice || match.hasPaidInvoice) && (
-                  <p className="text-xs font-medium text-red-700 mt-1">
-                    {match.hasPaidInvoice
-                      ? "This organization already has a paid invoice — approving may double-charge."
-                      : "This organization already has an outstanding invoice."}
-                  </p>
-                )}
-                {isSuperAdmin && (
-                  <div className="mt-2 pt-2 border-t border-amber-100">
-                    <button
-                      onClick={() => onMerge(match.id)}
-                      disabled={isLoading}
-                      className="text-xs font-medium text-accent hover:text-accent disabled:opacity-50"
-                    >
-                      {isLoading ? "Merging…" : `Merge this application into "${match.name}" →`}
-                    </button>
-                    <p className="text-[11px] text-gray-500 mt-0.5">
-                      Updates {match.name}&apos;s profile with the application&apos;s details,
-                      links this application to it, and grants {app.applicant_name || "the applicant"} org_admin
-                      login —{" "}
-                      {match.membershipStatus
-                        ? "no new invoice is created."
-                        : `${match.name} holds no membership, so this also makes it a ${app.application_type === "partner" ? "Vendor Partner" : "Member"}, sends the first invoice and the approval email.`}
-                    </p>
+            {duplicateWarning.map((match) => {
+              const outcome = mergeOutcome(match, {
+                type: app.application_type === "partner" ? "partner" : "member",
+                prepaid: paidFirst,
+              });
+              return (
+                <div
+                  key={match.id}
+                  className="p-2.5 bg-white rounded-md border border-amber-200 text-sm"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-gray-900">{match.name}</span>
+                    <span className="text-xs text-gray-500">
+                      {match.type ?? "—"} · {match.membershipStatus ?? "no status"}
+                      {match.archivedAt ? " · archived" : ""}
+                    </span>
                   </div>
-                )}
-              </div>
-            ))}
+                  {(match.email || match.website) && (
+                    <p className="text-xs text-gray-500">
+                      {[match.email, match.website].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
+                  <p className="text-xs text-gray-500 mt-1">
+                    Matched on: {match.matchReasons.join(", ")}
+                  </p>
+                  {(match.hasOutstandingInvoice || match.hasPaidInvoice) && (
+                    <p className="text-xs font-medium text-red-700 mt-1">
+                      {match.hasPaidInvoice
+                        ? "This organization already has a paid invoice — approving may double-charge."
+                        : "This organization already has an outstanding invoice."}
+                    </p>
+                  )}
+                  {isSuperAdmin && (
+                    <div className="mt-2 pt-2 border-t border-amber-100">
+                      <button
+                        onClick={() => onMerge(match.id)}
+                        disabled={isLoading || outcome.kind === "blocked"}
+                        className="text-xs font-medium text-accent hover:text-accent disabled:opacity-50"
+                      >
+                        {isLoading ? "Merging…" : `Merge this application into "${match.name}" →`}
+                      </button>
+                      {outcome.kind === "blocked" ? (
+                        <>
+                          <p className="text-xs font-medium text-red-700 mt-1">{outcome.reason}</p>
+                          {outcome.needsFte && (
+                            <form
+                              className="mt-1 flex items-center gap-2"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const fte = Number(new FormData(e.currentTarget).get("fte"));
+                                if (Number.isFinite(fte) && fte > 0) onSaveFte(match, fte);
+                              }}
+                            >
+                              <input
+                                type="number"
+                                name="fte"
+                                min={1}
+                                required
+                                placeholder="Student FTE"
+                                aria-label={`Student FTE for ${match.name}`}
+                                className="w-28 rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-700"
+                              />
+                              <button
+                                type="submit"
+                                disabled={isLoading}
+                                className="text-xs font-medium text-accent disabled:opacity-50"
+                              >
+                                {isLoading ? "Saving…" : "Save FTE"}
+                              </button>
+                            </form>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            Updates {match.name}&apos;s profile with the application&apos;s details,
+                            links this application to it, and grants {app.applicant_name || "the applicant"} org_admin
+                            login.
+                          </p>
+                          <p className="text-xs font-medium text-gray-900 mt-1">
+                            {describeMergeBilling(outcome, match, app)}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <p className="text-xs text-amber-800">
             Approving will create a brand-new organization and generate a new invoice.

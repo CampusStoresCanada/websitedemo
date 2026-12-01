@@ -21,6 +21,14 @@ export interface DuplicateOrgMatch {
   hasPaidInvoice: boolean;
 }
 
+/** A match an application can be merged into, with what decides whether that bills. */
+export interface MergeTarget extends DuplicateOrgMatch {
+  /** Paid through (YYYY-MM-DD), or null when nothing has been paid for. */
+  membershipExpiresAt: string | null;
+  archivedAt: string | null;
+  fte: number | null;
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Duplicate organization / duplicate charge detection
 // ─────────────────────────────────────────────────────────────────
@@ -49,8 +57,9 @@ export const UNPAID_INVOICE_STATUSES = new Set(["invoiced", "pending_settlement"
 export async function findDuplicateOrganizations(
   db: ReturnType<typeof createAdminClient>,
   params: { name: string; email: string | null; website: string | null }
-): Promise<DuplicateOrgMatch[]> {
-  const SELECT = "id, name, email, website, membership_status, type";
+): Promise<MergeTarget[]> {
+  const SELECT =
+    "id, name, email, website, membership_status, type, membership_expires_at, archived_at, fte";
   const emailDomain = extractDomain(params.email);
   const websiteDomain = extractDomain(params.website);
 
@@ -79,7 +88,7 @@ export async function findDuplicateOrganizations(
 
   const results = await Promise.all(lookups);
 
-  const byId = new Map<string, DuplicateOrgMatch>();
+  const byId = new Map<string, MergeTarget>();
   for (const { data, reason } of results) {
     for (const org of data ?? []) {
       const id = org.id as string;
@@ -94,6 +103,10 @@ export async function findDuplicateOrganizations(
           website: (org.website as string) ?? null,
           membershipStatus: (org.membership_status as string) ?? null,
           type: (org.type as string) ?? null,
+          membershipExpiresAt: (org.membership_expires_at as string)?.split("T")[0] ?? null,
+          archivedAt: (org.archived_at as string) ?? null,
+          // `numeric` in the database, so it arrives as a string or a number.
+          fte: org.fte == null || org.fte === "" ? null : Number(org.fte),
           matchReasons: [reason],
           hasOutstandingInvoice: false,
           hasPaidInvoice: false,
