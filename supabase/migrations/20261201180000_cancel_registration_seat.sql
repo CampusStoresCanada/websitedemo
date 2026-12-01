@@ -27,6 +27,7 @@ declare
   v_balance public.entity_balances%rowtype;
   v_from public.conference_entities%rowtype;
   v_units integer;
+  v_switched integer := 0;
   r record;
   v_per_unit integer;
   v_drop uuid[];
@@ -69,7 +70,18 @@ begin
   if not found or v_balance.purchase_id is null then
     raise exception 'SEAT_HAS_NO_PURCHASE';
   end if;
-  v_units := greatest(v_balance.quantity, 1);
+  -- How many registrations this purchase's included seats were bought for:
+  -- the ones still on it, plus any since switched to CANCOLL. A switched seat
+  -- leaves the registration balance but its included seats stay here, so
+  -- counting only what is left would take a colleague's seats too.
+  select count(*) into v_switched
+  from public.conference_funded_conversions c
+  join public.conference_order_items i on i.order_id = c.source_order_id
+  join public.entity_purchases p on p.order_item_id = i.id
+  where p.id = v_balance.purchase_id
+    and c.organization_id = v_seat.organization_id
+    and c.conference_id = p_conference_id;
+  v_units := greatest(v_balance.quantity, 1) + v_switched;
 
   -- One registration's worth of what the purchase included goes: the holder's
   -- own seats first, then empty ones. A seat somebody else holds is never taken.
