@@ -24,6 +24,8 @@ export interface RespondentNote {
   id: string;
   fieldLabel: string;
   note: string;
+  /** Set when the store gave its own figure for this line. It publishes too. */
+  stated: number | null;
 }
 
 export default function RespondentNotes({ notes }: { notes: RespondentNote[] }) {
@@ -53,11 +55,9 @@ export default function RespondentNotes({ notes }: { notes: RespondentNote[] }) 
         A note about your figures
       </h2>
       <p className="mt-1 max-w-2xl text-sm text-gray-600">
-        {notes.length === 1 ? "A reviewer has" : "Reviewers have"} written{" "}
-        {notes.length === 1 ? "this" : "these"} to explain{" "}
-        {notes.length === 1 ? "a figure" : "figures"} to other members. Nothing is
-        published unless you say it can be. If you would rather it did not run, say so —
-        that is a normal answer and no explanation is needed.
+        {notes.length === 1 ? "This explains a figure" : "These explain figures"} to other
+        members. Nothing is published unless you say it can be. If you would rather it did
+        not run, say so. That is a normal answer and no explanation is needed.
       </p>
 
       {error && (
@@ -72,6 +72,20 @@ export default function RespondentNotes({ notes }: { notes: RespondentNote[] }) 
               <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
                 {n.fieldLabel}
               </p>
+              {n.stated !== null && (
+                <p className="mt-1 text-sm text-gray-700">
+                  You told us this is{" "}
+                  <span className="font-medium tabular-nums text-gray-900">
+                    {n.stated.toLocaleString("en-CA", {
+                      style: "currency",
+                      currency: "CAD",
+                      maximumFractionDigits: 0,
+                    })}
+                  </span>
+                  . Other stores would see it beside the figure we calculate from your
+                  answers, with your explanation.
+                </p>
+              )}
               <p className="mt-1 text-sm text-gray-900">{n.note}</p>
 
               {decided ? (

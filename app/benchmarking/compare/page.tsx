@@ -8,6 +8,8 @@ import {
   type BenchmarkingRow,
   type ComparisonCut,
 } from "@/lib/benchmarking/comparison";
+import { loadStatementParts } from "@/lib/benchmarking/statement-parts";
+import { buildStatedFigures, type StatedNoteRow } from "@/lib/benchmarking/stated-figures";
 import ComparisonView from "@/components/benchmarking/ComparisonView";
 import AdminOrgSwitcher from "@/components/conference/AdminOrgSwitcher";
 import { resolveActingOrg } from "@/lib/benchmarking/acting-org";
@@ -193,6 +195,19 @@ export default async function BenchmarkingComparePage({
     (orgRows ?? []).map((o) => [o.id as string, (o.fte as number | null) ?? null]),
   );
 
+  /*
+    ⛔ From FY2026 the sales, margin and inventory are category rows, not columns
+    on `benchmarking`. This page passed the bare row and would have shown every
+    FY2026 store as a column of dashes the day the year was released.
+  */
+  const partsById = await loadStatementParts(db, rows);
+  const statementByOrg = new Map(
+    rows.flatMap((r) => {
+      const parts = partsById.get(r.id as string);
+      return parts ? [[r.organization_id, parts] as const] : [];
+    }),
+  );
+
   const cuts: ComparisonCut[] = [];
 
   // Everyone who filed. Always ≥ 4, and the honest baseline.
@@ -204,6 +219,7 @@ export default async function BenchmarkingComparePage({
       rows,
       nameById,
       fteById,
+      statementByOrg,
       viewerOrgId: organization.id,
     }),
   );
@@ -237,6 +253,7 @@ export default async function BenchmarkingComparePage({
         rows: rows.filter((r) => r.institution_type === myType),
         nameById,
         fteById,
+        statementByOrg,
         viewerOrgId: organization.id,
       }),
     );
@@ -255,6 +272,7 @@ export default async function BenchmarkingComparePage({
         ),
         nameById,
         fteById,
+        statementByOrg,
         viewerOrgId: organization.id,
       }),
     );
@@ -281,10 +299,32 @@ export default async function BenchmarkingComparePage({
         ),
         nameById,
         fteById,
+        statementByOrg,
         viewerOrgId: organization.id,
       }),
     );
   }
+
+  // Where a store told us its own figure is different. Peers only from
+  // `named`, so every disclosure rule above has already been applied.
+  const { data: noteRows, error: noteError } = await db
+    .from("benchmarking_notes")
+    .select(
+      "id, organization_id, field_name, note, stated_value, status, created_at, published_on_override, override_reason, survey:benchmarking_surveys!inner(fiscal_year)",
+    )
+    .eq("survey.fiscal_year", fiscalYear)
+    .not("stated_value", "is", null);
+  if (noteError) {
+    console.error("[benchmarking/compare] stated figures unavailable:", noteError.message);
+  }
+
+  const statedFigures = buildStatedFigures({
+    notes: (noteRows ?? []) as unknown as StatedNoteRow[],
+    statementByOrg,
+    nameById,
+    viewerOrgId: organization.id,
+    namedPeerIds: new Set(cuts.flatMap((c) => c.named.map((p) => p.organizationId))),
+  });
 
   // Record that a copy was made (attribution marks). Fire and forget: a member must never be
   // refused their own report because the log was unavailable, and a missing row
@@ -307,6 +347,7 @@ export default async function BenchmarkingComparePage({
       fiscalYear={fiscalYear}
       cuts={cuts}
       youFiled={youFiled}
+      statedFigures={statedFigures}
     />
   );
 }

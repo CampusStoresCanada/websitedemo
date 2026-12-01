@@ -362,3 +362,40 @@ export const STATEMENT_LINE_LABELS: Record<string, string> = {
   operating_income: "Operating income",
   campus_contribution: "Total campus contribution",
 };
+
+/**
+ * The figure behind a statement line, by the same key its label is under.
+ *
+ * Null for a key that is not a calculated line, and for a line the store's own
+ * answers could not produce.
+ */
+export function statementLineValue(statement: Statement, key: string): number | null {
+  switch (key) {
+    case "gm_retail":
+      return statement.merchandiseRetail;
+    case "gm_online":
+      return statement.merchandiseOnline;
+    case "cm_retail":
+      return statement.courseMaterialsRetail;
+    case "cm_online":
+      return statement.courseMaterialsOnline;
+    case "other_income":
+      return statement.otherIncome;
+    case "total_revenue":
+      return statement.totalRevenue;
+    case "gross_margin":
+      return statement.grossMargin;
+    case "inventory_open":
+      return statement.openingInventory;
+    case "inventory_close":
+      return statement.closingInventory;
+    case "operating_expenses":
+      return statement.operatingExpenses;
+    case "operating_income":
+      return statement.operatingIncome;
+    case "campus_contribution":
+      return statement.campusContribution;
+    default:
+      return null;
+  }
+}

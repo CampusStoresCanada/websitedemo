@@ -19,7 +19,15 @@ interface Row {
   id: string;
   organizationName: string;
   fieldName: string;
+  /** The calculated line's own name, where this is one. */
+  fieldLabel: string | null;
   note: string;
+  /** What the store says the figure is. Null when a reviewer wrote the note. */
+  stated: number | null;
+  /** What we had calculated when they said so. */
+  computed: number | null;
+  /** The store has since given a newer figure for the same line. */
+  replaced: boolean;
   status: "secretary_review" | "respondent_review";
   createdAt: string;
   askedAt: string | null;
@@ -35,6 +43,27 @@ function daysSince(iso: string | null): number | null {
 
 function fieldLabel(name: string): string {
   return name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+const money = (n: number | null) =>
+  n === null
+    ? "no figure"
+    : n.toLocaleString("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 });
+
+/** What publishing this would put in front of other members, figure included. */
+function StatedLine({ row }: { row: Row }) {
+  if (row.stated === null) return null;
+  return (
+    <p className="mt-1 text-sm text-gray-700">
+      The store says <span className="font-medium tabular-nums">{money(row.stated)}</span>. We
+      had <span className="tabular-nums">{money(row.computed)}</span> when they wrote this.
+      {row.replaced && (
+        <span className="block text-xs text-gray-500">
+          The store has given a newer figure for this line. Only the newest one runs.
+        </span>
+      )}
+    </p>
+  );
 }
 
 export default function NotesQueue({ rows }: { rows: Row[] }) {
@@ -73,8 +102,8 @@ export default function NotesQueue({ rows }: { rows: Row[] }) {
     <div className="mx-auto max-w-5xl px-4 py-8">
       <h1 className="text-2xl font-bold text-gray-900">Explanations</h1>
       <p className="mt-1 max-w-2xl text-sm text-gray-600">
-        Notes a reviewer has written about a store&rsquo;s figures. Nothing here has been
-        published — a note is only ever shown to other members once the store it
+        Notes a reviewer has written about a store&rsquo;s figures, and figures a store says
+        are different from ours. Nothing here has been published — a note is only ever shown to other members once the store it
         describes has agreed to it.
       </p>
 
@@ -87,8 +116,8 @@ export default function NotesQueue({ rows }: { rows: Row[] }) {
           Waiting on you{mine.length > 0 && ` · ${mine.length}`}
         </h2>
         <p className="mt-1 text-sm text-gray-600">
-          A reviewer wrote this. Approving sends it to the store to check before anyone
-          else sees it; declining keeps it internal.
+          Approving sends it to the store to check before anyone else sees it; declining
+          keeps it internal.
         </p>
 
         {mine.length === 0 ? (
@@ -101,8 +130,9 @@ export default function NotesQueue({ rows }: { rows: Row[] }) {
               <li key={r.id} className="rounded-xl border border-gray-200 bg-white p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="font-medium text-gray-900">{r.organizationName}</span>
-                  <span className="text-xs text-gray-500">{fieldLabel(r.fieldName)}</span>
+                  <span className="text-xs text-gray-500">{r.fieldLabel ?? fieldLabel(r.fieldName)}</span>
                 </div>
+                <StatedLine row={r} />
                 <p className="mt-2 text-sm text-gray-800">{r.note}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -150,13 +180,14 @@ export default function NotesQueue({ rows }: { rows: Row[] }) {
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="font-medium text-gray-900">{r.organizationName}</span>
                     <span className="text-xs text-gray-500">
-                      {fieldLabel(r.fieldName)}
+                      {r.fieldLabel ?? fieldLabel(r.fieldName)}
                       {days !== null && (
                         <> · asked {days === 0 ? "today" : `${days} day${days === 1 ? "" : "s"} ago`}</>
                       )}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-gray-800">{r.note}</p>
+                  <StatedLine row={r} />
+                <p className="mt-2 text-sm text-gray-800">{r.note}</p>
 
                   {overriding === r.id ? (
                     <div className="mt-3 rounded-lg bg-amber-50 p-3">

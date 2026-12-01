@@ -6,6 +6,7 @@ import { formatDeadline } from "@/lib/benchmarking/deadline";
 import { getFieldConfig } from "@/lib/benchmarking/default-field-config";
 import { isGlobalAdmin, requireAuthenticated } from "@/lib/auth/guards";
 import { loginWithNext } from "@/lib/auth/login-redirect";
+import { newestStated } from "@/lib/benchmarking/stated-figures";
 import { resolveSurveyAccess } from "@/lib/benchmarking/survey-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import DisclosureChoice from "@/components/benchmarking/DisclosureChoice";
@@ -411,13 +412,14 @@ export default async function BenchmarkingSurveyPage({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: overrideRows } = (await (createAdminClient() as any)
     .from("benchmarking_notes")
-    .select("field_name, note, stated_value")
+    .select("id, organization_id, field_name, note, stated_value, status, created_at")
     .eq("survey_id", activeSurvey.id)
     .eq("organization_id", organization.id)
     .not("stated_value", "is", null)) as { data: any[] | null };
 
+  // The newest, not whichever row came back last: changing a figure inserts.
   const figureOverrides: Record<string, { stated: number; note: string }> = {};
-  for (const r of overrideRows ?? []) {
+  for (const r of newestStated(overrideRows ?? [])) {
     figureOverrides[r.field_name as string] = {
       stated: Number(r.stated_value),
       note: (r.note as string) ?? "",
@@ -437,7 +439,7 @@ export default async function BenchmarkingSurveyPage({
   // and the page has already established this is their org.
   const { data: noteRows } = await db
     .from("benchmarking_notes")
-    .select("id, field_name, note")
+    .select("id, field_name, note, stated_value")
     .eq("organization_id", organization.id)
     .eq("survey_id", activeSurvey.id)
     .eq("status", "respondent_review")
@@ -449,6 +451,7 @@ export default async function BenchmarkingSurveyPage({
       .replace(/_/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase()),
     note: n.note as string,
+    stated: n.stated_value === null ? null : Number(n.stated_value),
   }));
 
   // 7c. the consent seal — is this year still changeable? Derived from whether a later

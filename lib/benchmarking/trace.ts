@@ -1,5 +1,7 @@
 import { traceLeak, shiftFor, MIN_MARKABLE_VALUE, type LeakObservation } from "./canary";
 import { METRICS, effectiveFte, type BenchmarkingRow } from "./comparison";
+import { deriveStatement, statementLineValue, type StatementParts } from "./financial-lines";
+import { lineOfMarkKey } from "./stated-figures";
 
 /**
  * Reading the trap.
@@ -58,11 +60,16 @@ export function trueValueFor(
   row: BenchmarkingRow | undefined,
   fieldKey: string,
   orgFte: unknown,
+  statement?: StatementParts,
 ): number | null {
   if (!row) return null;
   const def = METRICS.find((m) => m.key === fieldKey);
-  if (!def) return null;
-  return def.compute(row, { fte: effectiveFte(orgFte, row.enrollment_fte) });
+  if (def) {
+    return def.compute(row, { fte: effectiveFte(orgFte, row.enrollment_fte), statement });
+  }
+  // Our side of a figure a store disagreed with carries a mark too.
+  const line = lineOfMarkKey(fieldKey);
+  return line && statement ? statementLineValue(deriveStatement(statement), line) : null;
 }
 
 /**

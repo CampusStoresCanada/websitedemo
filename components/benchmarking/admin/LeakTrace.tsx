@@ -23,6 +23,12 @@ const MEASURES = [
   { key: "revenue", label: "Total revenue" },
   { key: "revenue_per_sqft", label: "Revenue per square foot" },
   { key: "revenue_per_student", label: "Revenue per student" },
+  // Our side of a figure the store gave differently. Theirs is never marked.
+  { key: "statement.gross_margin", label: "Gross margin, as we calculated it" },
+  { key: "statement.operating_income", label: "Operating income, as we calculated it" },
+  { key: "statement.operating_expenses", label: "Operating expenses, as we calculated them" },
+  { key: "statement.inventory_open", label: "Opening inventory, as we calculated it" },
+  { key: "statement.inventory_close", label: "Closing inventory, as we calculated it" },
 ];
 
 type Row = { organizationId: string; fieldKey: string; observedValue: string };

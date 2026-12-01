@@ -1,5 +1,6 @@
 import { markValue } from "@/lib/benchmarking/canary";
 import { computeMetrics, effectiveFte, type MetricSourceRow } from "./metrics";
+import type { StatementParts } from "./financial-lines";
 
 export { effectiveFte };
 import {
@@ -102,6 +103,11 @@ const revenue = (r: BenchmarkingRow): number | null => {
 export interface MetricContext {
   /** Resolved by effectiveFte — never read enrollment_fte directly. */
   fte: number | null;
+  /**
+   * The store's category rows, income and expenses. From FY2026 the row itself
+   * holds none of the figures below, so without these every measure is null.
+   */
+  statement?: StatementParts;
 }
 
 /**
@@ -121,7 +127,8 @@ export interface MetricContext {
 const of = (
   key: keyof ReturnType<typeof computeMetrics>,
 ): ((r: BenchmarkingRow, ctx: MetricContext) => number | null) =>
-  (r, ctx) => computeMetrics(r as MetricSourceRow, { orgFte: ctx.fte })[key];
+  (r, ctx) =>
+    computeMetrics(r as MetricSourceRow, { orgFte: ctx.fte, statement: ctx.statement })[key];
 
 export const METRICS: MetricDef[] = [
   {
@@ -129,7 +136,7 @@ export const METRICS: MetricDef[] = [
     label: "Total revenue",
     format: "currency",
     compute: of("total_revenue"),
-    hint: "In-store and online combined.",
+    hint: "In-store and online combined. From FY2026 it also includes other income and institutional funding.",
   },
   {
     key: "revenue_per_student",
@@ -233,6 +240,8 @@ export function buildCut(input: {
   nameById: Map<string, string>;
   /** organizations.fte per org — the priced figure. See effectiveFte. */
   fteById?: Map<string, number | null>;
+  /** Per org, from loadStatementParts. Required for any year from FY2026. */
+  statementByOrg?: Map<string, StatementParts>;
   viewerOrgId: string;
   metrics?: MetricDef[];
   minCutSize?: number;
@@ -244,6 +253,7 @@ export function buildCut(input: {
   // named peer figure all divide by the same number.
   const ctxFor = (r: BenchmarkingRow): MetricContext => ({
     fte: effectiveFte(input.fteById?.get(r.organization_id), r.enrollment_fte),
+    statement: input.statementByOrg?.get(r.organization_id),
   });
 
   const members: CutMember[] = rows.map((r) => ({

@@ -283,9 +283,10 @@ export default function ReviewFinancials({
           </p>
           <p className="mt-1 text-xs text-gray-700">
             We worked this out from your answers. If your system cannot produce
-            it that way, put the right number in and tell us why. Your
-            explanation is published beside the figure, so nobody reads it
-            without the context.
+            it that way, put the right number in and tell us why. Once you and
+            the committee approve it, the report shows your figure beside ours
+            with your explanation. Comparisons use ours, so every store is
+            worked out the same way.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <label className="text-xs text-gray-700">
@@ -317,7 +318,7 @@ export default function ReviewFinancials({
               disabled={saving}
               className="rounded bg-[#163D6D] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
             >
-              {saving ? "Saving…" : "Yes, use my number"}
+              {saving ? "Saving…" : "Save my figure"}
             </button>
             <button
               type="button"

@@ -11,6 +11,7 @@ import {
   type ResolvedObservation,
 } from "@/lib/benchmarking/trace";
 import type { BenchmarkingRow } from "@/lib/benchmarking/comparison";
+import { loadStatementParts } from "@/lib/benchmarking/statement-parts";
 
 /**
  * Run a trace against a leaked copy.
@@ -47,13 +48,20 @@ export async function traceLeakedReport(
       .in("id", rows.map((r) => r.organization_id));
     const orgById = new Map((orgs ?? []).map((o) => [o.id as string, o]));
 
+    const parts = await loadStatementParts(db, rows);
+
     // Resolve each observation against what the report would actually have
     // shown — same metric definitions, same FTE — or the comparison is against
     // a number no report ever displayed.
     const observations: ResolvedObservation[] = clean.map((i) => {
       const row = rows.find((r) => r.organization_id === i.organizationId);
       const org = orgById.get(i.organizationId);
-      const trueValue = trueValueFor(row, i.fieldKey, org?.fte);
+      const trueValue = trueValueFor(
+        row,
+        i.fieldKey,
+        org?.fte,
+        parts.get(row?.id as string),
+      );
       const markable = isMarkableValue(i.organizationId, i.fieldKey, trueValue);
       return {
         ...i,

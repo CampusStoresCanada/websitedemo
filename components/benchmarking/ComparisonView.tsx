@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { formatMetric, type ComparisonCut } from "@/lib/benchmarking/comparison";
 import { attributionNotice } from "@/lib/benchmarking/canary";
+import { METRIC_OF_LINE, type StatedFigure } from "@/lib/benchmarking/stated-figures";
 
 /**
  * How a store reads against its peers.
@@ -27,12 +28,86 @@ function Standing({ standing }: { standing: "above" | "below" | "at" | null }) {
   return <span className="text-xs text-gray-500">{copy}</span>;
 }
 
+const money = (n: number | null) =>
+  n === null
+    ? "—"
+    : n.toLocaleString("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 });
+
+/** Points a figure at the row below where the store gave a different one. */
+function StatedMark({ whose }: { whose: string }) {
+  return (
+    <a
+      href="#stated-figures"
+      aria-label={`${whose} gave a different figure. See below.`}
+      className="ml-0.5 text-[#163D6D] no-underline"
+    >
+      *
+    </a>
+  );
+}
+
+function StatedFigures({ own, peers }: { own: StatedFigure[]; peers: StatedFigure[] }) {
+  if (own.length === 0 && peers.length === 0) return null;
+  const rows = [...own.map((f) => ({ f, isOwn: true })), ...peers.map((f) => ({ f, isOwn: false }))];
+
+  return (
+    <section
+      id="stated-figures"
+      className="mt-8 scroll-mt-24 rounded-xl border border-gray-200 bg-white p-5"
+    >
+      <h2 className="text-base font-semibold text-gray-900">Where a store gave a different figure</h2>
+      <p className="mt-1 max-w-2xl text-sm text-gray-600">
+        These stores told us a figure we calculated is not the one in their books. Both are
+        here, with the reason in the store&rsquo;s own words. The comparisons above use ours,
+        because it is worked out the same way for every store.
+      </p>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 text-left text-xs uppercase text-gray-500">
+              <th className="pb-2 pr-4 font-medium">Store</th>
+              <th className="pb-2 pr-4 font-medium">Figure</th>
+              <th className="pb-2 pr-4 text-right font-medium">Ours</th>
+              <th className="pb-2 pr-4 text-right font-medium">Theirs</th>
+              <th className="pb-2 font-medium">Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ f, isOwn }) => (
+              <tr key={f.id} className="border-b border-gray-100 align-top last:border-b-0">
+                <td className="py-2 pr-4 text-gray-900">{isOwn ? "You" : f.organizationName}</td>
+                <td className="py-2 pr-4 text-gray-700">{f.label}</td>
+                <td className="py-2 pr-4 text-right tabular-nums text-gray-700">{money(f.ours)}</td>
+                <td className="py-2 pr-4 text-right tabular-nums text-gray-900">{money(f.stated)}</td>
+                <td className="min-w-[16rem] py-2 text-gray-700">
+                  <span className="whitespace-pre-line">{f.note}</span>
+                  {f.overrideReason && (
+                    <span className="mt-1 block text-xs text-gray-500">
+                      Published without the store&rsquo;s answer: {f.overrideReason}
+                    </span>
+                  )}
+                  {!f.published && (
+                    <span className="mt-1 block text-xs text-gray-500">
+                      Not published. Other stores can&rsquo;t see this.
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function ComparisonView({
   organizationName,
   fiscalYear,
   cuts,
   youFiled,
   withheldReason,
+  statedFigures = { own: [], peers: [] },
 }: {
   organizationName: string;
   fiscalYear: number | null;
@@ -40,7 +115,14 @@ export default function ComparisonView({
   youFiled: boolean;
   /** Set when the viewer gets no results at all — see resultsTierFor(). */
   withheldReason?: string | null;
+  /** Where a store's own figure differs from ours — see buildStatedFigures(). */
+  statedFigures?: { own: StatedFigure[]; peers: StatedFigure[] };
 }) {
+  const ownStated = new Set(statedFigures.own.map((f) => METRIC_OF_LINE[f.lineKey]));
+  const peerStated = new Set(
+    statedFigures.peers.map((f) => `${f.organizationId}|${METRIC_OF_LINE[f.lineKey]}`),
+  );
+
   if (!fiscalYear) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-12">
@@ -131,6 +213,7 @@ export default function ComparisonView({
                         </td>
                         <td className="py-2 text-right tabular-nums text-gray-900">
                           {formatMetric(m.yours, m.format)}
+                          {ownStated.has(m.key) && <StatedMark whose="You" />}
                           <span className="block">
                             <Standing standing={m.standing} />
                           </span>
@@ -190,6 +273,9 @@ export default function ComparisonView({
                                 className="py-1.5 text-right tabular-nums text-gray-700"
                               >
                                 {formatMetric(p.values[m.key] ?? null, m.format)}
+                                {peerStated.has(`${p.organizationId}|${m.key}`) && (
+                                  <StatedMark whose={p.organizationName} />
+                                )}
                               </td>
                             ))}
                           </tr>
@@ -203,6 +289,8 @@ export default function ComparisonView({
           </section>
         ))}
       </div>
+
+      <StatedFigures own={statedFigures.own} peers={statedFigures.peers} />
     </div>
   );
 }
