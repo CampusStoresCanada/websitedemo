@@ -68,7 +68,8 @@ describe("the payable's tax", () => {
 });
 
 describe("the vendor's name", () => {
-  it("never collides with the school's customer record", () => {
-    expect(expenseVendorName("University of Guelph")).toBe("University of Guelph (Expense claims)");
+  it("ends with Ewa's period, so it never collides with the school's customer record", () => {
+    expect(expenseVendorName("Lakeland College ")).toBe("Lakeland College.");
+    expect(expenseVendorName("Niagara Airbus Inc.")).toBe("Niagara Airbus Inc.");
   });
 });

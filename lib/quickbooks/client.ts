@@ -605,6 +605,85 @@ export async function createQBBill(input: QBBillInput): Promise<{ Id: string; To
   return res.Bill;
 }
 
+/** The notes on the files already attached to a Bill. A note is ours to write, so it says which file it is. */
+export async function fetchQBBillAttachmentNotes(billId: string): Promise<string[]> {
+  const query =
+    `SELECT * FROM Attachable WHERE AttachableRef.EntityRef.Type = 'Bill' ` +
+    `AND AttachableRef.EntityRef.value = '${billId}' MAXRESULTS 100`;
+  const res = await qbRequest<{ QueryResponse: { Attachable?: Array<{ Note?: string }> } }>(
+    "GET",
+    `/query?query=${encodeURIComponent(query)}`
+  );
+  return (res.QueryResponse.Attachable ?? []).map((a) => a.Note ?? "");
+}
+
+/** A phone photo takes longer to send than a JSON body. */
+const UPLOAD_TIMEOUT_MS = 30_000;
+
+/**
+ * Attach one file to a Bill. One attempt: the owning queue retries, and it
+ * checks what is already attached first, so a lost response never attaches the
+ * file twice. QuickBooks reports a refused file inside a 200, so the body is
+ * checked, not just the status.
+ */
+export async function attachFileToQBBill(
+  billId: string,
+  file: { name: string; contentType: string; note: string; data: Uint8Array<ArrayBuffer> }
+): Promise<void> {
+  const { apiBase, realmId } = await getConfig2();
+  const form = new FormData();
+  const metadata = {
+    AttachableRef: [{ EntityRef: { type: "Bill", value: billId }, IncludeOnSend: false }],
+    FileName: file.name,
+    ContentType: file.contentType,
+    Note: file.note,
+  };
+  form.append("file_metadata_01", new Blob([JSON.stringify(metadata)], { type: "application/json" }), "metadata.json");
+  form.append("file_content_01", new Blob([file.data], { type: file.contentType }), file.name);
+
+  const accessToken = await getAccessToken();
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase}/v3/company/${realmId}/upload?minorversion=65`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+      body: form,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new QBApiError({
+      message: `QB API POST /upload failed (no response): ${err instanceof Error ? err.message : String(err)}`,
+      status: null,
+      retryable: true,
+      attempts: 1,
+    });
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    throw new QBApiError({
+      message: `QB API POST /upload failed (${res.status}): ${text}`,
+      status: res.status,
+      retryable: RETRYABLE_STATUSES.has(res.status),
+      attempts: 1,
+    });
+  }
+  let attached = false;
+  try {
+    const body = JSON.parse(text) as { AttachableResponse?: Array<{ Attachable?: { Id?: string }; Fault?: unknown }> };
+    attached = !!body.AttachableResponse?.[0]?.Attachable?.Id;
+  } catch {
+    // not JSON: reported below
+  }
+  if (!attached) {
+    throw new QBApiError({
+      message: `QuickBooks did not attach ${file.name}: ${text.slice(0, 500)}`,
+      status: res.status,
+      retryable: false,
+      attempts: 1,
+    });
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Payment query (inbound reconciliation)
 // ─────────────────────────────────────────────────────────────────

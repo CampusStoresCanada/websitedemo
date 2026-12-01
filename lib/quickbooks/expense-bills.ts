@@ -14,6 +14,9 @@
 // a flat rate on its whole amount (Ewa, 2026-12-01). An expense with no tax on
 // it (mileage, a flight bought abroad) posts under the Exempt code, so
 // QuickBooks can't add tax nobody paid.
+// The receipts are attached to the Bill, which is how Ewa gets them (Ewa,
+// 2026-12-01). The Bill's id is recorded before the first upload, so a failed
+// upload retries the receipts and never posts a second Bill.
 // Paying the Bill (cheque or otherwise) happens in QuickBooks.
 
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -22,18 +25,22 @@ import { isFeatureEnabled } from "@/lib/data";
 import { loadExpenseProgram, loadClaimRow, loadLinesAndReceipts, payeeFromRow, type ClaimRow } from "@/lib/expenses/claims";
 import { TAX_KIND_INFO, claimTotals, lineIsFilled, lineTaxKind, type TaxKind } from "@/lib/expenses/rules";
 import {
+  attachFileToQBBill,
   createQBBill,
   createQBVendor,
   findQBDocumentByDocNumber,
   findQBVendor,
+  fetchQBBillAttachmentNotes,
   fetchQBBookCloseDate,
   fetchQBTaxCodes,
   fetchQBTaxRate,
   qboDocNumber,
   type QBBillLine,
   type QBTxnTaxDetail,
+  type QBVendor,
   type QBVendorInput,
 } from "./client";
+import { receiptFileForQuickBooks } from "./receipt-file";
 import { resolveMembershipTaxCode } from "./export";
 import { openBooksDay, stripeAccountDay } from "./fiscal";
 import { adoptExistingReceipt, failQueueRow, releaseUnprocessedRows, startRunBudget } from "./queue";
@@ -54,13 +61,20 @@ type QueueRow = {
 };
 
 /**
- * The vendor name. QuickBooks keeps ONE name list across customers and vendors,
- * and every member school is already a customer, so a vendor can never be
- * named plainly after the school. The suffix keeps the two apart, and names a
- * person paid personally the same way.
+ * The vendor name for someone QuickBooks doesn't have as a vendor yet.
+ * QuickBooks keeps ONE name list across customers and vendors, and every
+ * member school is already a customer, so Ewa ends the vendor's name with a
+ * period ("Lakeland College."). Named her way, a school she has already paid
+ * is the same vendor here.
  */
 export function expenseVendorName(name: string): string {
-  return `${name.trim()} (Expense claims)`.slice(0, 100);
+  const trimmed = name.trim().slice(0, 99);
+  return trimmed.endsWith(".") ? trimmed : `${trimmed}.`;
+}
+
+/** The vendor already in QuickBooks, with the period or without ("Sean Bell"). */
+async function findExpenseVendor(name: string): Promise<QBVendor | null> {
+  return (await findQBVendor(expenseVendorName(name))) ?? (await findQBVendor(name.trim()));
 }
 
 /**
@@ -168,9 +182,9 @@ async function resolveVendor(db: Db, claim: ClaimRow): Promise<string> {
 
   if (payee.type === "organization" && org?.quickbooks_vendor_id) return org.quickbooks_vendor_id;
 
-  const displayName = expenseVendorName(payee.type === "organization" ? org?.name ?? payee.name : payee.name);
+  const vendorName = payee.type === "organization" ? org?.name ?? payee.name : payee.name;
   const input: QBVendorInput = {
-    DisplayName: displayName,
+    DisplayName: expenseVendorName(vendorName),
     PrintOnCheckName: payee.name.slice(0, 100),
     ...(payee.type === "organization" && org?.name ? { CompanyName: org.name } : {}),
     ...(payee.email ? { PrimaryEmailAddr: { Address: payee.email } } : {}),
@@ -184,7 +198,7 @@ async function resolveVendor(db: Db, claim: ClaimRow): Promise<string> {
       Country: payee.country ?? undefined,
     },
   };
-  const vendor = (await findQBVendor(displayName)) ?? (await createQBVendor(input));
+  const vendor = (await findExpenseVendor(vendorName)) ?? (await createQBVendor(input));
 
   if (payee.type === "organization") {
     await db.from("organizations").update({ quickbooks_vendor_id: vendor.Id }).eq("id", claim.organization_id);
@@ -193,19 +207,78 @@ async function resolveVendor(db: Db, claim: ClaimRow): Promise<string> {
   return vendor.Id;
 }
 
-async function markPosted(db: Db, row: QueueRow, billId: string) {
-  await adoptExistingReceipt(db, TABLE, row.id, billId);
+/** Who the claimant said to pay and where, for the Bill's memo: an existing vendor may hold another address. */
+export function payToNote(payee: ReturnType<typeof payeeFromRow>): string {
+  const address = [payee.addressLine1, payee.addressLine2, payee.city, payee.province, payee.postalCode, payee.country];
+  return ["Pay to: " + (payee.name ?? ""), ...address].filter(Boolean).join(", ");
+}
+
+/** The Bill exists. Recorded on its own, before anything that can fail. */
+async function recordBill(db: Db, row: QueueRow, billId: string): Promise<void> {
+  const { error } = await db.from(TABLE).update({ qbo_bill_id: billId }).eq("id", row.id);
+  if (error) throw new Error(`Bill ${billId} posted but could not be recorded: ${error.message}`);
   await db
     .from("expense_claims")
     .update({ status: "posted", qbo_bill_id: billId, updated_at: new Date().toISOString() })
     .eq("id", row.expense_claim_id);
 }
 
-async function postClaim(db: Db, row: QueueRow): Promise<void> {
-  const docNumber = qboDocNumber(row.expense_claim_id);
-  const already = row.qbo_bill_id ?? (await findQBDocumentByDocNumber("Bill", docNumber))?.Id;
-  if (already) return markPosted(db, row, already);
+const receiptNote = (receiptId: string) => `CSC receipt ${receiptId}`;
 
+/** Attach every receipt the Bill doesn't already hold. */
+async function attachReceipts(db: Db, claimId: string, billId: string): Promise<void> {
+  const claim = await loadClaimRow(db, claimId);
+  const program = claim ? await loadExpenseProgram(db, claim.program_id) : null;
+  if (!claim || !program) throw new Error(`Expense claim ${claimId} or its program not found.`);
+  const { lines, lineIds } = await loadLinesAndReceipts(db, claimId);
+  // Only the expenses claimed: a receipt left on a slot the claimant switched
+  // away from isn't behind anything on the Bill.
+  const labelByLine = new Map(
+    lines.filter(lineIsFilled).map((l) => [
+      lineIds[l.categoryKey],
+      program.categories.find((c) => c.key === l.categoryKey)?.label ?? l.categoryKey,
+    ])
+  );
+  if (labelByLine.size === 0) return;
+  const { data: receipts, error } = await db
+    .from("expense_claim_receipts")
+    .select("id, line_id, storage_path, file_name, content_type")
+    .in("line_id", [...labelByLine.keys()])
+    .order("created_at");
+  if (error) throw new Error(`Could not read the claim's receipts: ${error.message}`);
+  if (!receipts?.length) return;
+
+  const held = new Set(await fetchQBBillAttachmentNotes(billId));
+  for (const receipt of receipts) {
+    const note = receiptNote(receipt.id);
+    if (held.has(note)) continue;
+    const { data: blob, error: downloadError } = await db.storage.from("expense-receipts").download(receipt.storage_path);
+    if (downloadError || !blob) throw new Error(`Could not read the receipt ${receipt.file_name}: ${downloadError?.message ?? "empty"}`);
+    const file = await receiptFileForQuickBooks({
+      label: labelByLine.get(receipt.line_id) ?? "Receipt",
+      fileName: receipt.file_name,
+      contentType: receipt.content_type,
+      data: new Uint8Array(await blob.arrayBuffer()),
+    });
+    await attachFileToQBBill(billId, { ...file, note });
+  }
+}
+
+/** Exported for tests. */
+export async function postClaim(db: Db, row: QueueRow): Promise<void> {
+  let billId = row.qbo_bill_id;
+  if (!billId) {
+    const existing = (await findQBDocumentByDocNumber("Bill", qboDocNumber(row.expense_claim_id)))?.Id;
+    billId = existing ?? (await createBill(db, row));
+    await recordBill(db, row, billId);
+    row.qbo_bill_id = billId;
+  }
+  await attachReceipts(db, row.expense_claim_id, billId);
+  await adoptExistingReceipt(db, TABLE, row.id, billId);
+}
+
+async function createBill(db: Db, row: QueueRow): Promise<string> {
+  const docNumber = qboDocNumber(row.expense_claim_id);
   const claim = await loadClaimRow(db, row.expense_claim_id);
   if (!claim) throw new Error(`Expense claim ${row.expense_claim_id} not found.`);
   if (claim.status !== "approved") throw new Error(`Expense claim is ${claim.status}, not approved.`);
@@ -239,12 +312,11 @@ async function postClaim(db: Db, row: QueueRow): Promise<void> {
     Line: billLines,
     TxnDate: openBooksDay(stripeAccountDay(new Date()), await fetchQBBookCloseDate()),
     DocNumber: docNumber,
-    PrivateNote: `CSC expense claim ${claim.id} (${program.name})`,
+    PrivateNote: `CSC expense claim ${claim.id} (${program.name}). ${payToNote(payeeFromRow(claim))}`,
     CurrencyRef: { value: "CAD" },
     GlobalTaxCalculation: "TaxExcluded",
     ...(txnTaxDetail ? { TxnTaxDetail: txnTaxDetail } : {}),
   });
-  await markPosted(db, row, bill.Id);
 
   // The Bill is what gets paid. QuickBooks working out its own tax instead of
   // taking ours would pay the claimant the wrong amount, so say so.
@@ -259,6 +331,7 @@ async function postClaim(db: Db, row: QueueRow): Promise<void> {
       details: { expenseClaimId: claim.id, qboBillId: bill.Id, billTotal: bill.TotalAmt, claimedCents },
     });
   }
+  return bill.Id;
 }
 
 export async function quickbooksExpenseBillExportRun(): Promise<QBConferenceExportJobResult> {
@@ -314,8 +387,10 @@ export async function quickbooksExpenseBillExportRun(): Promise<QBConferenceExpo
         await raiseAlertIfNotOpen({
           ruleKey: `qbo_expense_bill_failed:${row.expense_claim_id}`,
           severity: "critical",
-          message: `QuickBooks Bill export failed for expense claim ${row.expense_claim_id}: ${recorded}`,
-          details: { expenseClaimId: row.expense_claim_id, error: recorded },
+          message: row.qbo_bill_id
+            ? `QuickBooks Bill ${row.qbo_bill_id} is posted, but the receipts for expense claim ${row.expense_claim_id} could not be attached to it: ${recorded}`
+            : `QuickBooks Bill export failed for expense claim ${row.expense_claim_id}: ${recorded}`,
+          details: { expenseClaimId: row.expense_claim_id, qboBillId: row.qbo_bill_id, error: recorded },
         });
       }
     }
