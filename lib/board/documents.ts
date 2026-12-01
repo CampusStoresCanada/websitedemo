@@ -51,7 +51,6 @@ export interface StoreBoardDocumentInput {
   sizeBytes: number;
   extension: string;
   uploadedBy: string | null;
-  onedrive?: { itemId: string; path: string } | null;
 }
 
 export async function storeBoardDocument(
@@ -99,8 +98,6 @@ export async function recordBoardDocument(
       mime_type: input.mimeType,
       file_size_bytes: input.sizeBytes,
       uploaded_by: input.uploadedBy,
-      onedrive_item_id: input.onedrive?.itemId ?? null,
-      onedrive_path: input.onedrive?.path ?? null,
     })
     .select("id, title, document_type, mime_type, file_size_bytes, storage_path, created_at")
     .single();

@@ -367,7 +367,7 @@ export async function completeBoardMeeting(
     details: { title: meeting.title, meetingDate: meeting.meeting_date },
   });
 
-  // File the minutes (OneDrive archive + this meeting's Documents panel). A
+  // File the minutes on this meeting's Documents panel. A
   // failure here must not undo closing out the meeting — it raises the same
   // alert the monthly catch-up does, and that run will try again.
   try {

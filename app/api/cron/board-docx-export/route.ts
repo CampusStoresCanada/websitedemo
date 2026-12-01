@@ -2,9 +2,8 @@
  * GET /api/cron/board-docx-export
  *
  * Runs on the 15th of each month at midnight UTC.
- * Finds board meetings from the prior month that have agenda or minutes content
- * and files them (see exportBoardMeeting): minutes to the OneDrive minutes
- * archive and the meeting's website documents, agenda to OneDrive.
+ * Finds board meetings from the prior month that have minutes and files them on
+ * the meeting's Documents panel (see exportBoardMeeting).
  *
  * Schedule: 0 0 15 * *  (15th of every month, midnight UTC)
  * Auth: Bearer CRON_SECRET
@@ -42,7 +41,7 @@ export async function GET(request: NextRequest) {
   const db = createAdminClient();
 
   // Catch-up for meetings from the prior month. "Mark completed" files a
-  // meeting's documents as it happens; this re-files anything that missed it.
+  // meeting's minutes as it happens; this re-files anything that missed it.
   const { start, end } = getPriorMonthRange();
 
   const { data: meetings, error } = await db
@@ -50,7 +49,7 @@ export async function GET(request: NextRequest) {
     .select("id")
     .gte("meeting_date", start)
     .lte("meeting_date", end)
-    .or("agenda_html.not.is.null,minutes_html.not.is.null");
+    .not("minutes_html", "is", null);
 
   if (error) {
     console.error("[board-docx-export] DB query failed:", error);

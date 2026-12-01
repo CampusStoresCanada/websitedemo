@@ -63,7 +63,7 @@ Output is `data.json` and nothing else. The model does the judgment; it does not
 
 `scripts/build_html.js` is already standalone and dependency-free — that split was made precisely so it could run somewhere other than a Claude session. It takes `data.json` and produces the website's minutes HTML.
 
-**The `.docx` stays in CoWork.** The app does have a DOCX path (`lib/board/docx-export.ts`), but it uses `html-to-docx` and would not reproduce the CSC letterhead — the logo, blue section headers, boxed motion language and footer rule that `build_minutes.js` renders with the `docx` library. Trying to recreate that server-side is a bigger job than this feature, and Greg's formal copy is not the thing under time pressure. The website path produces `minutes_html`; the formal document continues to come from the skill run.
+**The `.docx` is a separate step.** `lib/board/docx-export.ts` builds it from the saved minutes with the skill's own `build_minutes.js` (the CSC letterhead) and files it on the meeting's Documents panel. The website path described here produces `minutes_html`.
 
 ## 5. The flow — one write path
 
