@@ -57,6 +57,9 @@ export function registrationChangeErrorMessage(raw: string): string {
   if (raw.includes("INCLUDED_SEAT_HELD_BY_SOMEONE_ELSE")) {
     return "Something this registration includes has been given to someone else. Unassign it first, then try again.";
   }
+  if (raw.includes("SEAT_HAS_A_BURSARY_REQUEST")) {
+    return "A travel bursary request points at this registration. Move the request to another delegate or withdraw it first.";
+  }
   if (raw.includes("ALREADY_THAT_REGISTRATION")) return "That is already their registration.";
   if (raw.includes("SEAT_NOT_FOUND")) return "That ticket could not be found. Refresh and try again.";
   return raw;

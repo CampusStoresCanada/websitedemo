@@ -1,8 +1,14 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { Fragment, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { changeRegistration, type RegistrationChangeRow } from "@/lib/actions/conference-registration-change";
+import {
+  cancelRegistration,
+  changeRegistration,
+  getRegistrationCancelQuote,
+  type RegistrationCancelQuote,
+  type RegistrationChangeRow,
+} from "@/lib/actions/conference-registration-change";
 import {
   BADGE_LABEL,
   DEFAULT_FILTERS,
@@ -107,6 +113,124 @@ export default function RegistrationsList({
       });
       router.refresh();
     });
+  };
+
+  // Cancelling: one row open at a time. The quote says what it cost and what
+  // goes with it, or why it cannot be cancelled, before anything is typed.
+  const [cancel, setCancel] = useState<{
+    seatId: string;
+    quote: RegistrationCancelQuote | null;
+    refusal: string | null;
+    amount: string;
+    reason: string;
+  } | null>(null);
+
+  const openCancel = (seatId: string) => {
+    setMessage(null);
+    setCancel({ seatId, quote: null, refusal: null, amount: "", reason: "" });
+    startTransition(async () => {
+      const result = await getRegistrationCancelQuote({ conferenceId, seatId });
+      setCancel((c) =>
+        c && c.seatId === seatId
+          ? result.success
+            ? { ...c, quote: result.data, amount: (result.data.maxRefundCents / 100).toFixed(2) }
+            : { ...c, refusal: result.error }
+          : c
+      );
+    });
+  };
+
+  const confirmCancel = () => {
+    if (!cancel?.quote) return;
+    const { quote } = cancel;
+    const refundCents = Math.round(Number.parseFloat(cancel.amount || "0") * 100);
+    if (!Number.isFinite(refundCents) || refundCents < 0 || refundCents > quote.maxRefundCents) {
+      setMessage({ tone: "error", text: `The refund has to be between $0.00 and ${formatCents(quote.maxRefundCents)}.` });
+      return;
+    }
+    if (!cancel.reason.trim()) {
+      setMessage({ tone: "error", text: "Say why this registration is being cancelled." });
+      return;
+    }
+    const who = quote.holderName ?? "this unassigned registration";
+    const money = refundCents > 0 ? `${formatCents(refundCents)} goes back to the card.` : "No money is refunded.";
+    if (
+      !window.confirm(
+        `Cancel ${who} at ${quote.organizationName} (${quote.registrationName})? ${money} ` +
+          `The registration and what came with it are removed` +
+          `${quote.holderName ? `, and ${quote.holderName} leaves the conference if they hold nothing else` : ""}. ` +
+          `This cannot be undone, and nobody is emailed.`
+      )
+    )
+      return;
+    const seatId = cancel.seatId;
+    startTransition(async () => {
+      const result = await cancelRegistration({ conferenceId, seatId, refundCents, reason: cancel.reason });
+      if (!result.success) {
+        setMessage({ tone: "error", text: result.error });
+        return;
+      }
+      setCancel(null);
+      setMessage({
+        tone: "ok",
+        text: `${who === "this unassigned registration" ? "The registration" : who} at ${quote.organizationName} is cancelled. ${
+          result.data.refundedCents > 0 ? `${formatCents(result.data.refundedCents)} refunded.` : "No refund."
+        }`,
+      });
+      router.refresh();
+    });
+  };
+
+  const cancelForm = () => {
+    if (!cancel) return null;
+    if (cancel.refusal) return <p className="text-sm text-red-700">{cancel.refusal}</p>;
+    if (!cancel.quote) return <p className="text-sm text-gray-600">Checking what this registration cost…</p>;
+    const { quote } = cancel;
+    return (
+      <div className="flex flex-wrap items-end gap-3 text-sm text-gray-900">
+        <p className="w-full text-gray-700">
+          {quote.paidCents > 0
+            ? `${quote.registrationName} cost ${formatCents(quote.paidCents)} with tax.`
+            : `${quote.registrationName} cost nothing, so there is nothing to refund.`}{" "}
+          {quote.seats > 1 ? `${quote.seats} seats go: the registration and what came with it.` : "One seat goes."}
+          {quote.paidCents > 0 && quote.maxRefundCents < quote.paidCents
+            ? ` Only ${formatCents(quote.maxRefundCents)} is left to refund on its order.`
+            : ""}
+        </p>
+        {quote.maxRefundCents > 0 ? (
+          <label className="flex flex-col gap-1 text-xs text-gray-600">
+            Refund to the card ($)
+            <input
+              type="number"
+              min={0}
+              max={quote.maxRefundCents / 100}
+              step="0.01"
+              value={cancel.amount}
+              onChange={(e) => setCancel((c) => (c ? { ...c, amount: e.target.value } : c))}
+              className="w-32 rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900"
+            />
+          </label>
+        ) : null}
+        <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-xs text-gray-600">
+          Why
+          <input
+            type="text"
+            value={cancel.reason}
+            onChange={(e) => setCancel((c) => (c ? { ...c, reason: e.target.value } : c))}
+            placeholder="Who asked, and why"
+            className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={confirmCancel}
+          disabled={isPending}
+          className="rounded-md bg-[#EE2A2E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b50001] disabled:opacity-40"
+        >
+          Cancel this registration
+        </button>
+      </div>
+    );
   };
 
   const changeControl = (seatId: string) => {
@@ -287,14 +411,17 @@ export default function RegistrationsList({
                   <th className={th}>Email</th>
                   <th className={th}>Emergency contact</th>
                   {anyChange && <th className={`${th} text-right`}>Change to</th>}
+                  <th className={`${th} text-right`}>Cancel</th>
                 </tr>
               </thead>
               <tbody>
                 {shown.map((seat) => {
                   const colour = ROW[seat.badge];
                   const none = <span className={colour.muted}>None given</span>;
+                  const open = cancel?.seatId === seat.seatId;
                   return (
-                    <tr key={seat.seatId} className={`border-t border-gray-200 ${colour.row}`} title={BADGE_LABEL[seat.badge]}>
+                    <Fragment key={seat.seatId}>
+                    <tr className={`border-t border-gray-200 ${colour.row}`} title={BADGE_LABEL[seat.badge]}>
                       <td className="px-4 py-2 text-sm font-semibold">
                         {seat.holderPersonId ? (
                           seat.holderName ?? "Unnamed person"
@@ -326,7 +453,25 @@ export default function RegistrationsList({
                         ) : null}
                       </td>
                       {anyChange && <td className="px-4 py-2 text-right">{changeControl(seat.seatId)}</td>}
+                      <td className="px-4 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => (open ? setCancel(null) : openCancel(seat.seatId))}
+                          disabled={isPending && !open}
+                          className="rounded-md border border-gray-300 bg-white px-3 py-1 text-xs font-semibold text-gray-900 hover:bg-gray-100 disabled:opacity-40"
+                        >
+                          {open ? "Close" : "Cancel"}
+                        </button>
+                      </td>
                     </tr>
+                    {open ? (
+                      <tr className="border-t border-gray-200 bg-white">
+                        <td colSpan={anyChange ? 7 : 6} className="px-4 py-3">
+                          {cancelForm()}
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>
