@@ -214,12 +214,10 @@ export async function issueCancollInvoice(params: {
     .update({ metadata: { ...metadata, number: issued.number ?? null } })
     .eq("id", invoice.id);
 
-  // The report sent with it lists every Supported Registration to date, with
-  // this invoice's number on the ones it bills.
-  const lineIds = new Set(lines.map((l) => l.seatId));
-  const reportRows = billing.rows.map((r) =>
-    lineIds.has(r.seatId) ? { ...r, invoiceId: invoice.id, invoiceNumber: issued.number ?? null } : r
-  );
+  // The report sent with it lists the registrations this invoice covers (MOU
+  // 9.1(a)), and totals everything billed so far.
+  const reportRows = lines.map((r) => ({ ...r, invoiceId: invoice.id, invoiceNumber: issued.number ?? null }));
+  const billedToDate = [...billing.rows.filter((r) => r.invoiceId), ...reportRows];
   const sent = await sendTransactional({
     templateKey: "invoice_issued",
     to: billing.invoiceTo,
@@ -235,7 +233,7 @@ export async function issueCancollInvoice(params: {
     attachments: [
       {
         filename: `cancoll-registration-report-${params.throughDate}.csv`,
-        content: cancollReportCsv(reportRows, billing),
+        content: cancollReportCsv(reportRows, billing, billedToDate),
       },
     ],
   });

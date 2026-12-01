@@ -11,9 +11,10 @@ import { isFundedOffer } from "@/lib/conference/entity-pricing";
  * with an invoice can never list different registrations from the invoice.
  *
  * A Supported Registration is a seat on the CANCOLL-funded offer, read through
- * loadSeatHoldings. "Confirmed" is when the seat was issued, or for a paid seat
- * switched over under 5.5, the date of that switch and refund (5.6). Test
- * organizations never appear.
+ * loadSeatHoldings. "Confirmed" is when the seat was issued. A paid seat
+ * switched over under 5.5 becomes one on the date its school is REFUNDED (5.6),
+ * not the date staff switched it: until then it is not reported or billed, and
+ * never reported as refunded. Test organizations never appear.
  */
 
 export type CancollRegistration = {
@@ -88,7 +89,9 @@ function cell(value: string): string {
  */
 export function cancollReportCsv(
   rows: CancollRegistration[],
-  params: { unitCents: number; timeZone: string }
+  params: { unitCents: number; timeZone: string },
+  /** What the running total counts. An invoice's report lists its own lines and totals everything billed so far. */
+  toDate: CancollRegistration[] = rows
 ): string {
   const lines = [...rows]
     .sort((a, b) => a.confirmedAt.localeCompare(b.confirmedAt) || a.institution.localeCompare(b.institution))
@@ -98,20 +101,20 @@ export function cancollReportCsv(
         r.delegateName ?? "",
         r.positionTitle ?? "",
         dayInZone(r.confirmedAt, params.timeZone),
-        dollars(params.unitCents),
+        r.invoiceId ? dollars(params.unitCents) : "",
         r.invoiceNumber ?? "",
-        r.refund?.cents != null ? dollars(r.refund.cents) : r.refund ? "Owed, issued by hand" : "",
+        r.refund?.cents != null ? dollars(r.refund.cents) : r.refund ? "Issued by hand" : "",
         r.refund ? dayInZone(r.refund.at, params.timeZone) : "",
       ]
         .map(cell)
         .join(",")
     );
   const total = [
-    `Running total: ${rows.length} Supported Registration${rows.length === 1 ? "" : "s"}`,
+    `Running total: ${toDate.length} Supported Registration${toDate.length === 1 ? "" : "s"}`,
     "",
     "",
     "",
-    dollars(rows.length * params.unitCents),
+    dollars(toDate.length * params.unitCents),
     "",
     "",
     "",
@@ -163,7 +166,10 @@ export async function loadCancollBilling(db: Db, conferenceId: string): Promise<
     contactIds.length
       ? db.from("contacts").select("id, name, role_title").in("id", contactIds)
       : Promise.resolve({ data: [] as Array<{ id: string; name: string | null; role_title: string | null }> }),
-    db.from("conference_funded_conversions").select("seat_id, refund_cents, created_at").eq("conference_id", conferenceId),
+    db
+      .from("conference_funded_conversions")
+      .select("seat_id, refund_cents, refunded_at")
+      .eq("conference_id", conferenceId),
     db
       .from("invoices")
       .select("id, status, total_cents, created_at, metadata, stripe_invoice_id")
@@ -197,6 +203,8 @@ export async function loadCancollBilling(db: Db, conferenceId: string): Promise<
     if (!org || org.is_test) continue;
     const contact = seat.holderContactId ? contactById.get(seat.holderContactId) : undefined;
     const conversion = conversionBySeat.get(seat.seatId);
+    // Switched over but the school hasn't been paid back: not one yet (5.6).
+    if (conversion && !conversion.refunded_at) continue;
     const invoice = invoiceBySeat.get(seat.seatId);
     rows.push({
       seatId: seat.seatId,
@@ -204,12 +212,12 @@ export async function loadCancollBilling(db: Db, conferenceId: string): Promise<
       holderPersonId: seat.holderPersonId,
       entityId: seat.entityId,
       institution: org.name,
-      delegateName: seat.holderName ?? contact?.name ?? null,
+      delegateName: (seat.holderName ?? contact?.name)?.replace(/\s+/g, " ").trim() || null,
       positionTitle: contact?.role_title ?? null,
-      confirmedAt: conversion?.created_at ?? seat.seatedAt ?? new Date(0).toISOString(),
+      confirmedAt: conversion?.refunded_at ?? seat.seatedAt ?? new Date(0).toISOString(),
       invoiceId: invoice?.id ?? null,
       invoiceNumber: invoice?.number ?? null,
-      refund: conversion ? { cents: conversion.refund_cents, at: conversion.created_at } : null,
+      refund: conversion?.refunded_at ? { cents: conversion.refund_cents, at: conversion.refunded_at } : null,
     });
   }
 
