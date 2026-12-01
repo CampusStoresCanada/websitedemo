@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  TAX_KIND_INFO,
   claimGaps,
   claimWindowOpen,
   distanceAmountCents,
   lineProblem,
+  lineTaxKind,
+  taxProblem,
   payeeGaps,
   validatePayeeAnswer,
   type ExpenseCategory,
@@ -24,8 +27,9 @@ const hotel: ExpenseCategory = {
   rateCentsPerKm: null,
   requiresReceipt: true,
   choiceGroup: null,
+  taxKind: "hst_on",
 };
-const airfare: ExpenseCategory = { ...hotel, key: "airfare", label: "Airfare", capCents: null, choiceGroup: "travel" };
+const airfare: ExpenseCategory = { ...hotel, key: "airfare", label: "Airfare", capCents: null, choiceGroup: "travel", taxKind: null };
 const mileage: ExpenseCategory = {
   ...hotel,
   key: "mileage",
@@ -42,6 +46,7 @@ const line = (over: Partial<ExpenseLine>): ExpenseLine => ({
   categoryKey: "hotel",
   amountCents: 0,
   taxCents: 0,
+  taxKind: null,
   distanceKm: null,
   description: null,
   receiptCount: 0,
@@ -60,6 +65,46 @@ const payee: Payee = {
   postalCode: "T2N 1N4",
   country: "Canada",
 };
+
+describe("the tax on a line", () => {
+  const flight = (over: Partial<ExpenseLine>) => line({ categoryKey: "airfare", ...over });
+
+  it("takes exactly what was paid, even well under the rate", () => {
+    expect(taxProblem(airfare, flight({ amountCents: 84745, taxCents: 3181, taxKind: "gst" }))).toBeNull();
+  });
+
+  it("asks which tax it is", () => {
+    expect(taxProblem(airfare, flight({ amountCents: 84745, taxCents: 3181 }))).toMatch(/Choose which tax/);
+    expect(taxProblem(airfare, flight({ amountCents: 84745 }))).toBeNull();
+  });
+
+  it("refuses GST and QST entered together", () => {
+    expect(taxProblem(airfare, flight({ amountCents: 80000, taxCents: 4000 + 7980, taxKind: "gst" }))).toMatch(/more than 5% GST/);
+  });
+
+  // $185 x 3 = $555.00, room tax 6% $33.30, HST 13% of $588.30 = $76.48.
+  it("refuses room tax entered as HST, and takes it in the amount", () => {
+    expect(taxProblem(hotel, line({ amountCents: 55500, taxCents: 3330 + 7648 }))).toMatch(/more than 13%/);
+    expect(taxProblem(hotel, line({ amountCents: 58830, taxCents: 7648 }))).toBeNull();
+  });
+
+  it("uses the category's own tax whatever the line says", () => {
+    expect(lineTaxKind(hotel, line({ taxCents: 100, taxKind: "gst" }))).toBe("hst_on");
+    expect(lineTaxKind(airfare, flight({ taxCents: 100, taxKind: "gst" }))).toBe("gst");
+    expect(lineTaxKind(hotel, line({ taxCents: 0 }))).toBeNull();
+  });
+
+  it("stops a claim being submitted", () => {
+    const gaps = claimGaps({ categories, lines: [flight({ amountCents: 84745, taxCents: 3181, receiptCount: 1 })], payee });
+    expect(gaps).toEqual(["Choose which tax the Airfare receipt shows."]);
+  });
+
+  it("names a province the QuickBooks mapping holds", () => {
+    expect(Object.values(TAX_KIND_INFO).map((k) => k.province)).toEqual([
+      "Alberta", "Ontario", "Nova Scotia", "New Brunswick", "Newfoundland and Labrador", "Prince Edward Island",
+    ]);
+  });
+});
 
 describe("the hotel cap", () => {
   it("allows exactly $665 with tax", () => {

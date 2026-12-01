@@ -7,10 +7,13 @@ import type { ExpenseClaimView } from "@/lib/expenses/claims";
 import {
   CLAIM_STATUS_LABELS,
   PAYEE_TYPE_LABELS,
+  TAX_KINDS,
+  TAX_KIND_INFO,
   claimGaps,
   claimTotals,
   distanceAmountCents,
   formatCents,
+  isTaxKind,
   lineIsFilled,
   type ExpenseCategory,
   type ExpenseLine,
@@ -23,6 +26,7 @@ const emptyLine = (key: string): ExpenseLine => ({
   categoryKey: key,
   amountCents: 0,
   taxCents: 0,
+  taxKind: null,
   distanceKm: null,
   description: null,
   receiptCount: 0,
@@ -95,6 +99,7 @@ export default function ExpenseClaimForm({ view }: { view: ExpenseClaimView }) {
         categoryKey: key,
         amountCents: next.amountCents,
         taxCents: next.taxCents,
+        taxKind: next.taxKind,
         distanceKm: next.distanceKm,
         description: next.description,
       });
@@ -192,7 +197,7 @@ export default function ExpenseClaimForm({ view }: { view: ExpenseClaimView }) {
               ) : (
                 <>
                   <label className="block">
-                    Amount before tax ($)
+                    Amount before GST or HST ($)
                     <input
                       inputMode="decimal"
                       defaultValue={dollars(line.amountCents)}
@@ -204,7 +209,7 @@ export default function ExpenseClaimForm({ view }: { view: ExpenseClaimView }) {
                     />
                   </label>
                   <label className="block">
-                    Tax paid ($)
+                    {c.taxKind ? `${TAX_KIND_INFO[c.taxKind].label} paid ($)` : "GST or HST paid ($)"}
                     <input
                       inputMode="decimal"
                       defaultValue={dollars(line.taxCents)}
@@ -215,6 +220,30 @@ export default function ExpenseClaimForm({ view }: { view: ExpenseClaimView }) {
                       className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5"
                     />
                   </label>
+                  {!c.taxKind && (
+                    <label className="block sm:col-start-2">
+                      Which tax is it?
+                      <select
+                        value={line.taxKind ?? ""}
+                        onChange={(e) => {
+                          const kind = e.target.value;
+                          saveLine(c.key, { ...line, taxKind: isTaxKind(kind) ? kind : null });
+                        }}
+                        className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5"
+                      >
+                        <option value="">Choose one</option>
+                        {TAX_KINDS.map((k) => (
+                          <option key={k} value={k}>
+                            {TAX_KIND_INFO[k].label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <p className="text-gray-600 sm:col-span-2">
+                    Copy the GST or HST from your receipt. Any other tax, such as QST, PST or hotel room tax, goes in
+                    the amount.
+                  </p>
                 </>
               )}
               <label className="block sm:col-span-2">
@@ -277,7 +306,7 @@ export default function ExpenseClaimForm({ view }: { view: ExpenseClaimView }) {
       <p className="font-medium text-gray-900">
         Claim total {formatCents(totals.totalCents)}{" "}
         <span className="font-normal text-gray-600">
-          ({formatCents(totals.amountCents)} + {formatCents(totals.taxCents)} tax)
+          ({formatCents(totals.amountCents)} + {formatCents(totals.taxCents)} GST/HST)
         </span>
       </p>
 

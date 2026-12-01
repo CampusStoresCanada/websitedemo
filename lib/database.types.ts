@@ -8401,6 +8401,7 @@ export type Database = {
           distance_km: number | null
           id: string
           tax_cents: number
+          tax_kind: string | null
           updated_at: string
         }
         Insert: {
@@ -8412,6 +8413,7 @@ export type Database = {
           distance_km?: number | null
           id?: string
           tax_cents?: number
+          tax_kind?: string | null
           updated_at?: string
         }
         Update: {
@@ -8423,6 +8425,7 @@ export type Database = {
           distance_km?: number | null
           id?: string
           tax_cents?: number
+          tax_kind?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -8660,6 +8663,7 @@ export type Database = {
           rate_cents_per_km: number | null
           requires_receipt: boolean
           sort: number
+          tax_kind: string | null
         }
         Insert: {
           cap_cents?: number | null
@@ -8673,6 +8677,7 @@ export type Database = {
           rate_cents_per_km?: number | null
           requires_receipt?: boolean
           sort?: number
+          tax_kind?: string | null
         }
         Update: {
           cap_cents?: number | null
@@ -8686,6 +8691,7 @@ export type Database = {
           rate_cents_per_km?: number | null
           requires_receipt?: boolean
           sort?: number
+          tax_kind?: string | null
         }
         Relationships: [
           {

@@ -8,20 +8,19 @@
 // approval.
 //
 // The Bill pays whoever the claimant declared (the organization, themselves,
-// or someone else), every dollar claimed (Ewa, 2026-11-06). With a tax code on
-// the program, each expense posts before tax under that code and the Bill
-// states the tax the receipts show, since a flight or a hotel rarely carries
-// a flat rate on its whole amount. An expense with no tax on it (mileage, a
-// flight bought abroad) posts under the Exempt code, as Ewa enters them, so
-// QuickBooks can't add tax nobody paid. Without a program tax code, the tax
-// paid is its own line.
+// or someone else), every dollar claimed (Ewa, 2026-11-06). Each expense posts
+// before tax under the code for the tax its receipt shows, and the Bill states
+// the exact tax paid under each code, since a flight or a hotel rarely carries
+// a flat rate on its whole amount (Ewa, 2026-12-01). An expense with no tax on
+// it (mileage, a flight bought abroad) posts under the Exempt code, so
+// QuickBooks can't add tax nobody paid.
 // Paying the Bill (cheque or otherwise) happens in QuickBooks.
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { raiseAlertIfNotOpen } from "@/lib/ops/alerts";
 import { isFeatureEnabled } from "@/lib/data";
 import { loadExpenseProgram, loadClaimRow, loadLinesAndReceipts, payeeFromRow, type ClaimRow } from "@/lib/expenses/claims";
-import { claimTotals, lineIsFilled } from "@/lib/expenses/rules";
+import { TAX_KIND_INFO, claimTotals, lineIsFilled, lineTaxKind, type TaxKind } from "@/lib/expenses/rules";
 import {
   createQBBill,
   createQBVendor,
@@ -35,6 +34,7 @@ import {
   type QBTxnTaxDetail,
   type QBVendorInput,
 } from "./client";
+import { resolveMembershipTaxCode } from "./export";
 import { openBooksDay, stripeAccountDay } from "./fiscal";
 import { adoptExistingReceipt, failQueueRow, releaseUnprocessedRows, startRunBudget } from "./queue";
 import type { QBConferenceExportJobResult } from "./conference-export";
@@ -64,27 +64,23 @@ export function expenseVendorName(name: string): string {
 }
 
 /**
- * The Bill's lines. With a tax code, one line per expense before tax, under
- * that code (or the exempt code when no tax was paid on it); the tax goes on
- * the Bill as a whole (expenseBillTax). Without one, the tax paid is a line of
- * its own, so nothing is lost.
+ * The Bill's lines: one per expense, before tax, under the code for the tax it
+ * paid (or the exempt code when it paid none). The tax itself goes on the Bill
+ * as a whole (expenseBillTax).
  */
 export function expenseBillLines(params: {
   categories: Array<{ key: string; label: string; measure: string; rateCentsPerKm: number | null }>;
-  lines: Array<{ categoryKey: string; amountCents: number; taxCents: number; distanceKm: number | null; description: string | null }>;
+  lines: Array<{ categoryKey: string; amountCents: number; taxKind: TaxKind | null; distanceKm: number | null; description: string | null }>;
   accountId: string;
-  taxCodeId: string | null;
-  exemptTaxCodeId: string | null;
+  taxCodes: Map<TaxKind | null, string>;
 }): QBBillLine[] {
   const out: QBBillLine[] = [];
   for (const category of params.categories) {
     const line = params.lines.find((l) => l.categoryKey === category.key);
     if (!line) continue;
-    const taxCode = line.taxCents > 0 ? params.taxCodeId : params.exemptTaxCodeId;
-    const detail = {
-      AccountRef: { value: params.accountId },
-      ...(params.taxCodeId && taxCode ? { TaxCodeRef: { value: taxCode } } : {}),
-    };
+    const taxCode = params.taxCodes.get(line.taxKind);
+    if (!taxCode) throw new Error(`No QuickBooks tax code for ${category.label}.`);
+    const detail = { AccountRef: { value: params.accountId }, TaxCodeRef: { value: taxCode } };
     const what =
       category.measure === "distance"
         ? `${category.label}: ${line.distanceKm} km at $${((category.rateCentsPerKm ?? 0) / 100).toFixed(2)}/km`
@@ -93,38 +89,69 @@ export function expenseBillLines(params: {
     if (line.amountCents > 0) {
       out.push({ DetailType: "AccountBasedExpenseLineDetail", Amount: line.amountCents / 100, Description: `${what}${note}`, AccountBasedExpenseLineDetail: detail });
     }
-    if (!params.taxCodeId && line.taxCents > 0) {
-      out.push({ DetailType: "AccountBasedExpenseLineDetail", Amount: line.taxCents / 100, Description: `${category.label}: tax paid`, AccountBasedExpenseLineDetail: detail });
-    }
   }
   return out;
 }
 
 /**
  * The Bill's tax, stated as the claimant entered it from the receipts rather
- * than worked out by QuickBooks at the code's rate. Taxable is what the taxed
- * expenses came to before tax; mileage carries none.
+ * than worked out by QuickBooks at the code's rate: one entry per tax, on what
+ * the expenses that paid it came to before tax.
  */
 export function expenseBillTax(
-  lines: Array<{ amountCents: number; taxCents: number }>,
-  rate: { id: string; percent: number }
+  lines: Array<{ amountCents: number; taxCents: number; taxKind: TaxKind | null }>,
+  rates: Map<TaxKind, { id: string; percent: number }>
 ): QBTxnTaxDetail | null {
-  const taxCents = lines.reduce((s, l) => s + l.taxCents, 0);
-  if (taxCents === 0) return null;
-  const taxableCents = lines.filter((l) => l.taxCents > 0).reduce((s, l) => s + l.amountCents, 0);
+  const byRate = new Map<string, { percent: number; taxCents: number; taxableCents: number }>();
+  for (const line of lines) {
+    if (line.taxCents === 0) continue;
+    const rate = line.taxKind ? rates.get(line.taxKind) : undefined;
+    if (!rate) throw new Error("An expense with tax on it has no QuickBooks rate.");
+    const sum = byRate.get(rate.id) ?? { percent: rate.percent, taxCents: 0, taxableCents: 0 };
+    sum.taxCents += line.taxCents;
+    sum.taxableCents += line.amountCents;
+    byRate.set(rate.id, sum);
+  }
+  if (byRate.size === 0) return null;
   return {
-    TotalTax: taxCents / 100,
-    TaxLine: [{
-      DetailType: "TaxLineDetail",
-      Amount: taxCents / 100,
+    TotalTax: [...byRate.values()].reduce((s, r) => s + r.taxCents, 0) / 100,
+    TaxLine: [...byRate].map(([id, r]) => ({
+      DetailType: "TaxLineDetail" as const,
+      Amount: r.taxCents / 100,
       TaxLineDetail: {
-        TaxRateRef: { value: rate.id },
+        TaxRateRef: { value: id },
         PercentBased: true,
-        TaxPercent: rate.percent,
-        NetAmountTaxable: taxableCents / 100,
+        TaxPercent: r.percent,
+        NetAmountTaxable: r.taxableCents / 100,
       },
-    }],
+    })),
   };
+}
+
+/** The tax code for each tax on this claim (null is none paid), and the rate each one states its tax under. */
+async function resolveTaxes(
+  db: Db,
+  lines: Array<{ taxKind: TaxKind | null }>
+): Promise<{ codes: Map<TaxKind | null, string>; rates: Map<TaxKind, { id: string; percent: number }> }> {
+  const codes = new Map<TaxKind | null, string>();
+  const rates = new Map<TaxKind, { id: string; percent: number }>();
+  for (const kind of new Set(lines.map((l) => l.taxKind))) {
+    if (kind === null) {
+      const exempt = (await fetchQBTaxCodes()).find((c) => c.Name.trim().toLowerCase() === "exempt")?.Id;
+      if (!exempt) throw new Error("QuickBooks has no active tax code named Exempt for the expenses with no tax.");
+      codes.set(null, exempt);
+      continue;
+    }
+    const { label, province } = TAX_KIND_INFO[kind];
+    const code = await resolveMembershipTaxCode(db, { name: label, province, country: "Canada" });
+    const rate = await fetchQBTaxRate(code, "Purchase");
+    if (!rate) {
+      throw new Error(`The QuickBooks tax code for ${label} has no single purchase rate. Set it in /admin/settings/quickbooks.`);
+    }
+    codes.set(kind, code);
+    rates.set(kind, rate);
+  }
+  return { codes, rates };
 }
 
 /** The vendor this claim pays, found or created, and remembered. */
@@ -189,32 +216,22 @@ async function postClaim(db: Db, row: QueueRow): Promise<void> {
   }
 
   const { lines } = await loadLinesAndReceipts(db, claim.id);
-  const filled = lines.filter(lineIsFilled);
-  let exemptTaxCodeId: string | null = null;
-  if (program.qboTaxCodeId && filled.some((l) => l.taxCents === 0)) {
-    exemptTaxCodeId = (await fetchQBTaxCodes()).find((c) => c.Name.trim().toLowerCase() === "exempt")?.Id ?? null;
-    if (!exemptTaxCodeId) throw new Error("QuickBooks has no active tax code named Exempt for the expenses with no tax.");
-  }
+  const filled = lines.filter(lineIsFilled).map((l) => {
+    const category = program.categories.find((c) => c.key === l.categoryKey);
+    const taxKind = lineTaxKind(category, l);
+    if (l.taxCents > 0 && !taxKind) throw new Error(`${category?.label ?? l.categoryKey} has tax on it but not which tax.`);
+    return { ...l, taxKind };
+  });
+  const taxes = await resolveTaxes(db, filled);
   const billLines = expenseBillLines({
     categories: program.categories,
     lines: filled,
     accountId: program.qboExpenseAccountId,
-    taxCodeId: program.qboTaxCodeId,
-    exemptTaxCodeId,
+    taxCodes: taxes.codes,
   });
   if (billLines.length === 0) throw new Error("The claim has nothing to pay.");
 
-  let txnTaxDetail: QBTxnTaxDetail | null = null;
-  if (program.qboTaxCodeId && filled.some((l) => l.taxCents > 0)) {
-    const rate = await fetchQBTaxRate(program.qboTaxCodeId, "Purchase");
-    if (!rate) {
-      throw new Error(
-        `The QuickBooks tax code set for ${program.name} has no single purchase rate to state the tax under. ` +
-        `Pick a GST or HST code on /admin/expenses.`
-      );
-    }
-    txnTaxDetail = expenseBillTax(filled, rate);
-  }
+  const txnTaxDetail = expenseBillTax(filled, taxes.rates);
 
   const vendorId = await resolveVendor(db, claim);
   const bill = await createQBBill({
@@ -224,7 +241,7 @@ async function postClaim(db: Db, row: QueueRow): Promise<void> {
     DocNumber: docNumber,
     PrivateNote: `CSC expense claim ${claim.id} (${program.name})`,
     CurrencyRef: { value: "CAD" },
-    ...(program.qboTaxCodeId ? { GlobalTaxCalculation: "TaxExcluded" as const } : {}),
+    GlobalTaxCalculation: "TaxExcluded",
     ...(txnTaxDetail ? { TxnTaxDetail: txnTaxDetail } : {}),
   });
   await markPosted(db, row, bill.Id);

@@ -12,6 +12,7 @@ import {
   distanceAmountCents,
   isPayeeField,
   applyClaimCaps,
+  isTaxKind,
   lineProblem,
   validatePayeeAnswer,
   type ExpenseLine,
@@ -159,6 +160,7 @@ export async function saveExpenseLine(params: {
   categoryKey: string;
   amountCents: number;
   taxCents: number;
+  taxKind: string | null;
   distanceKm: number | null;
   description: string | null;
 }): Promise<Result<{ amountCents: number }>> {
@@ -181,6 +183,8 @@ export async function saveExpenseLine(params: {
     amountCents:
       category.measure === "distance" ? distanceAmountCents(distanceKm ?? 0, category.rateCentsPerKm ?? 0) : whole(params.amountCents),
     taxCents: category.measure === "distance" ? 0 : whole(params.taxCents),
+    taxKind:
+      category.measure === "distance" ? null : category.taxKind ?? (isTaxKind(params.taxKind) ? params.taxKind : null),
     distanceKm,
     description: params.description?.trim().slice(0, 500) || null,
     receiptCount: 0,
@@ -199,6 +203,7 @@ export async function saveExpenseLine(params: {
       category_key: category.key,
       amount_cents: line.amountCents,
       tax_cents: line.taxCents,
+      tax_kind: line.taxKind,
       distance_km: line.distanceKm,
       description: line.description,
       updated_at: new Date().toISOString(),
@@ -458,7 +463,6 @@ export async function decideExpenseClaim(params: {
 export async function setExpenseProgramQbo(params: {
   programId: string;
   expenseAccountId: string | null;
-  taxCodeId: string | null;
 }): Promise<Result<null>> {
   const auth = await requireAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
@@ -466,7 +470,6 @@ export async function setExpenseProgramQbo(params: {
     .from("expense_programs")
     .update({
       qbo_expense_account_id: params.expenseAccountId || null,
-      qbo_tax_code_id: params.taxCodeId || null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", params.programId);
@@ -477,7 +480,7 @@ export async function setExpenseProgramQbo(params: {
     entityId: params.programId,
     actorId: auth.ctx.userId,
     actorType: "user",
-    details: { expenseAccountId: params.expenseAccountId, taxCodeId: params.taxCodeId },
+    details: { expenseAccountId: params.expenseAccountId },
   });
   revalidatePath("/admin/expenses");
   return { success: true, data: null };
@@ -485,13 +488,13 @@ export async function setExpenseProgramQbo(params: {
 
 /** The programs and their QuickBooks settings, for the review page. */
 export async function listExpensePrograms(): Promise<
-  Result<Array<{ id: string; name: string; qboExpenseAccountId: string | null; qboTaxCodeId: string | null }>>
+  Result<Array<{ id: string; name: string; qboExpenseAccountId: string | null }>>
 > {
   const auth = await requireAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
   const { data, error } = await createAdminClient()
     .from("expense_programs")
-    .select("id, name, qbo_expense_account_id, qbo_tax_code_id")
+    .select("id, name, qbo_expense_account_id")
     .eq("is_active", true)
     .order("created_at");
   if (error) return { success: false, error: error.message };
@@ -501,7 +504,6 @@ export async function listExpensePrograms(): Promise<
       id: p.id,
       name: p.name,
       qboExpenseAccountId: p.qbo_expense_account_id,
-      qboTaxCodeId: p.qbo_tax_code_id,
     })),
   };
 }

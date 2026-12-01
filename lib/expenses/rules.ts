@@ -35,6 +35,33 @@ export function claimEditable(status: string): boolean {
   return status === "draft" || status === "returned";
 }
 
+/**
+ * The taxes a receipt can show that CSC claims back. Each one is a different
+ * tax code in QuickBooks, looked up by province in the mapping on
+ * /admin/settings/quickbooks. `percent` is only a ceiling: what posts is what
+ * was paid, since a fare is rarely taxed on its whole amount. QST, PST and
+ * hotel room tax aren't claimed back, so they belong in the amount (Ewa,
+ * 2026-12-01).
+ */
+export const TAX_KINDS = ["gst", "hst_on", "hst_ns", "hst_nb", "hst_nl", "hst_pe"] as const;
+export type TaxKind = (typeof TAX_KINDS)[number];
+
+export const TAX_KIND_INFO: Record<TaxKind, { label: string; percent: number; province: string }> = {
+  gst: { label: "GST", percent: 5, province: "Alberta" },
+  hst_on: { label: "HST (Ontario)", percent: 13, province: "Ontario" },
+  hst_ns: { label: "HST (Nova Scotia)", percent: 14, province: "Nova Scotia" },
+  hst_nb: { label: "HST (New Brunswick)", percent: 15, province: "New Brunswick" },
+  hst_nl: { label: "HST (Newfoundland and Labrador)", percent: 15, province: "Newfoundland and Labrador" },
+  hst_pe: { label: "HST (Prince Edward Island)", percent: 15, province: "Prince Edward Island" },
+};
+
+export function isTaxKind(value: unknown): value is TaxKind {
+  return (TAX_KINDS as readonly unknown[]).includes(value);
+}
+
+/** Tax worked out night by night can round a few cents over the rate. */
+const TAX_ROUNDING_CENTS = 5;
+
 export type ExpenseCategory = {
   key: string;
   label: string;
@@ -44,12 +71,15 @@ export type ExpenseCategory = {
   rateCentsPerKm: number | null;
   requiresReceipt: boolean;
   choiceGroup: string | null;
+  /** Set when every claim pays the same tax here (the hotel is in Toronto). */
+  taxKind: TaxKind | null;
 };
 
 export type ExpenseLine = {
   categoryKey: string;
   amountCents: number;
   taxCents: number;
+  taxKind: TaxKind | null;
   distanceKm: number | null;
   description: string | null;
   receiptCount: number;
@@ -152,6 +182,30 @@ export function lineProblem(category: ExpenseCategory, line: ExpenseLine): strin
   return null;
 }
 
+/** Which tax a line paid: the category's own when it has one, else the claimant's choice. */
+export function lineTaxKind(
+  category: Pick<ExpenseCategory, "taxKind"> | undefined,
+  line: Pick<ExpenseLine, "taxCents" | "taxKind">
+): TaxKind | null {
+  if (line.taxCents === 0) return null;
+  return category?.taxKind ?? line.taxKind;
+}
+
+/**
+ * What's wrong with a line's tax. Checked at submit, not on save, because the
+ * tax can be typed before the amount it goes with.
+ */
+export function taxProblem(category: ExpenseCategory, line: ExpenseLine): string | null {
+  if (line.taxCents === 0) return null;
+  const kind = lineTaxKind(category, line);
+  if (!kind) return `Choose which tax the ${category.label} receipt shows.`;
+  const { label, percent } = TAX_KIND_INFO[kind];
+  if (line.taxCents > Math.round((line.amountCents * percent) / 100) + TAX_ROUNDING_CENTS) {
+    return `${category.label}: that's more than ${percent}% ${label}. Put any other tax in the amount instead.`;
+  }
+  return null;
+}
+
 /** Validate one payee answer. Null or blank always clears. */
 export function validatePayeeAnswer(
   field: PayeeField,
@@ -218,6 +272,8 @@ export function claimGaps(params: {
     }
     const problem = lineProblem(category, line);
     if (problem) gaps.push(problem);
+    const tax = taxProblem(category, line);
+    if (tax) gaps.push(tax);
     if (category.requiresReceipt && line.receiptCount === 0) gaps.push(`Attach a receipt for ${category.label}.`);
     if (category.choiceGroup) {
       groups.set(category.choiceGroup, [...(groups.get(category.choiceGroup) ?? []), category.label]);

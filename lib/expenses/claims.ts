@@ -10,6 +10,7 @@ import {
   claimWindowOpen,
   type ClaimStatus,
   type ExpenseCategory,
+  isTaxKind,
   type ExpenseLine,
   type Payee,
   type PayeeType,
@@ -31,7 +32,6 @@ export type ExpenseProgram = {
   approvalsRequired: number;
   payeeTypes: PayeeType[];
   qboExpenseAccountId: string | null;
-  qboTaxCodeId: string | null;
   categories: ExpenseCategory[];
 };
 
@@ -47,7 +47,7 @@ export type ExpenseClaimView = {
   status: ClaimStatus;
   organizationId: string;
   organizationName: string;
-  program: Omit<ExpenseProgram, "qboExpenseAccountId" | "qboTaxCodeId">;
+  program: Omit<ExpenseProgram, "qboExpenseAccountId">;
   /** The program's slots this claim may use, in order. */
   categories: ExpenseCategory[];
   lines: ExpenseLine[];
@@ -67,7 +67,7 @@ export type ExpenseClaimView = {
 };
 
 const PROGRAM_COLUMNS =
-  "id, name, opens_at, closes_at, approvals_required, payee_types, qbo_expense_account_id, qbo_tax_code_id";
+  "id, name, opens_at, closes_at, approvals_required, payee_types, qbo_expense_account_id";
 
 export async function loadExpenseProgram(db: Db, programId: string): Promise<ExpenseProgram | null> {
   const [{ data: program }, { data: categories }] = await Promise.all([
@@ -83,7 +83,6 @@ export async function loadExpenseProgram(db: Db, programId: string): Promise<Exp
     approvalsRequired: program.approvals_required,
     payeeTypes: program.payee_types as PayeeType[],
     qboExpenseAccountId: program.qbo_expense_account_id,
-    qboTaxCodeId: program.qbo_tax_code_id,
     categories: (categories ?? []).map((c) => ({
       key: c.key,
       label: c.label,
@@ -93,6 +92,7 @@ export async function loadExpenseProgram(db: Db, programId: string): Promise<Exp
       rateCentsPerKm: c.rate_cents_per_km === null ? null : Number(c.rate_cents_per_km),
       requiresReceipt: c.requires_receipt,
       choiceGroup: c.choice_group,
+      taxKind: isTaxKind(c.tax_kind) ? c.tax_kind : null,
     })),
   };
 }
@@ -165,7 +165,7 @@ export async function loadLinesAndReceipts(
 ): Promise<{ lines: ExpenseLine[]; receiptsByCategory: Record<string, ExpenseReceipt[]>; lineIds: Record<string, string> }> {
   const { data: lineRows } = await db
     .from("expense_claim_lines")
-    .select("id, category_key, amount_cents, tax_cents, distance_km, description")
+    .select("id, category_key, amount_cents, tax_cents, tax_kind, distance_km, description")
     .eq("claim_id", claimId);
   const ids = (lineRows ?? []).map((l) => l.id);
   const { data: receiptRows } = ids.length
@@ -194,6 +194,7 @@ export async function loadLinesAndReceipts(
       categoryKey: l.category_key,
       amountCents: l.amount_cents,
       taxCents: l.tax_cents,
+      taxKind: isTaxKind(l.tax_kind) ? l.tax_kind : null,
       distanceKm: l.distance_km === null ? null : Number(l.distance_km),
       description: l.description,
       receiptCount: receiptsByCategory[l.category_key]?.length ?? 0,

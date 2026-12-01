@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { approveExpenseClaim, decideExpenseClaim } from "@/lib/actions/expense-claims";
 import type { ExpenseClaimView } from "@/lib/expenses/claims";
-import { CLAIM_STATUS_LABELS, PAYEE_TYPE_LABELS, formatCents, lineIsFilled } from "@/lib/expenses/rules";
+import { CLAIM_STATUS_LABELS, PAYEE_TYPE_LABELS, TAX_KIND_INFO, formatCents, lineIsFilled, lineTaxKind } from "@/lib/expenses/rules";
 import ReceiptList from "@/components/expenses/ReceiptList";
 
 /**
@@ -63,8 +63,8 @@ export default function ExpenseClaimReview({ claim }: { claim: ExpenseClaimView 
         <thead className="text-xs uppercase text-gray-500">
           <tr>
             <th className="py-1">Expense</th>
-            <th className="py-1 text-right">Before tax</th>
-            <th className="py-1 text-right">Tax</th>
+            <th className="py-1 text-right">Before GST/HST</th>
+            <th className="py-1 text-right">GST/HST</th>
             <th className="py-1 text-right">Total</th>
           </tr>
         </thead>
@@ -72,6 +72,7 @@ export default function ExpenseClaimReview({ claim }: { claim: ExpenseClaimView 
           {claim.categories.map((c) => {
             const line = claim.lines.find((l) => l.categoryKey === c.key);
             if (!line || !lineIsFilled(line)) return null;
+            const taxKind = lineTaxKind(c, line);
             return (
               <tr key={c.key} className="border-t border-gray-100 align-top">
                 <td className="py-2">
@@ -92,7 +93,10 @@ export default function ExpenseClaimReview({ claim }: { claim: ExpenseClaimView 
                   )}
                 </td>
                 <td className="py-2 text-right">{formatCents(line.amountCents)}</td>
-                <td className="py-2 text-right">{formatCents(line.taxCents)}</td>
+                <td className="py-2 text-right">
+                  {formatCents(line.taxCents)}
+                  {taxKind && <p className="text-gray-500">{TAX_KIND_INFO[taxKind].label}</p>}
+                </td>
                 <td className="py-2 text-right">{formatCents(line.amountCents + line.taxCents)}</td>
               </tr>
             );
