@@ -2,16 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { submitContactInquiry } from "@/lib/actions/contact";
-
-const SUBJECT_OPTIONS = [
-  { value: "general",              label: "General inquiry" },
-  { value: "membership",           label: "Membership" },
-  { value: "events",               label: "Events & conference" },
-  { value: "benchmarking",         label: "Benchmarking survey" },
-  { value: "partnership",          label: "Vendor partnership" },
-  { value: "independence-defense", label: "Independence Defense Network" },
-  { value: "other",                label: "Something else" },
-];
+import { CONTACT_SUBJECTS as SUBJECT_OPTIONS } from "@/lib/contact/subjects";
 
 export default function ContactForm({ isIDN }: { isIDN: boolean }) {
   const [isPending, startTransition] = useTransition();

@@ -19,7 +19,8 @@ export type TriggerSource =
   | "renewal"
   | "conference"
   | "events"
-  | "user_mgmt";
+  | "user_mgmt"
+  | "contact_form";
 
 export type DeliveryStatus =
   | "queued"
@@ -193,7 +194,9 @@ export type TemplateKey =
   | "agm_notice_of_meeting"
   | "agm_proxy_form"
   | "agm_package_available"
-  | "event_waitlist_promoted";
+  | "event_waitlist_promoted"
+  // Website contact form, to the support address
+  | "contact_inquiry_received";
 
 export interface MessageTemplate {
   id: string;
@@ -458,4 +461,10 @@ export interface TriggerAutomationOptions {
    * change per-call, so the rule identity needs to stay fixed regardless.
    */
   ruleKey?: string;
+  /**
+   * Where a reply goes. Automations send from a no-reply address, so a staff
+   * notice about someone's message sets this to that person, and answering
+   * is just pressing reply.
+   */
+  replyTo?: string;
 }

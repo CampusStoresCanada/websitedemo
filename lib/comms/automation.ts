@@ -66,6 +66,7 @@ export async function triggerAutomation(
     triggerSource: options.triggerSource,
     automationMode,
     triggerEventKey: options.triggerEventKey,
+    replyTo: options.replyTo,
   });
 
   if (!createResult.success || !createResult.campaignId) {
