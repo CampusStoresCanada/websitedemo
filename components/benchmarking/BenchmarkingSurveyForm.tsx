@@ -36,7 +36,11 @@ import WagesAndBenefits from "./WagesAndBenefits";
 import type { CompetitorRow } from "@/lib/actions/benchmarking-competitors";
 import { matchesShowIf } from "@/lib/benchmarking/show-if";
 import { iaEaContradiction } from "@/lib/benchmarking/iaea-consistency";
-import { hasAnySales } from "@/lib/benchmarking/completeness";
+import {
+  hasAnySales,
+  submitErrorResolved,
+  type SubmitErrorAbout,
+} from "@/lib/benchmarking/completeness";
 import type { SurveyCategory } from "@/lib/actions/benchmarking-categories";
 import {
   seedServiceIncome,
@@ -57,6 +61,16 @@ import type { StoreContact } from "@/lib/actions/benchmarking-respondent";
 import { parseUTC } from "@/lib/utils";
 
 type AnswerValue = string | number | boolean | string[] | null;
+
+/**
+ * The actions catch their own errors, so a rejection means the request never got
+ * an answer. Uncaught, it left "Submitting..." up for good.
+ */
+function noReply(
+  error = "We could not reach the website.",
+): Awaited<ReturnType<typeof submitBenchmarkingSurvey>> {
+  return { success: false, error };
+}
 
 interface BenchmarkingSurveyFormProps {
   benchmarkingId: string;
@@ -224,8 +238,12 @@ export default function BenchmarkingSurveyForm({
   const [lastSaved, setLastSaved] = useState<Date | null>(
     currentData.updated_at ? new Date(currentData.updated_at) : null
   );
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<{
+    text: string;
+    about: SubmitErrorAbout;
+  } | null>(null);
+  /** Submit was pressed while an answer was still not saved. */
+  const [submitHeld, setSubmitHeld] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   /*
     One pending save PER FIELD, not one for the whole form.
@@ -274,15 +292,19 @@ export default function BenchmarkingSurveyForm({
       }
       return "saved";
     }
-    console.error("Save failed:", result.error);
+    console.error(`Save failed for ${field}:`, result.error);
     if (result.retry) {
       if (result.retry === "signed_out") setRefusedAsSignedOut(true);
       return "retry";
     }
-    setSaveError(result.error || "Save failed");
-    // Auto-clear error after 8 seconds
-    setTimeout(() => setSaveError(null), 8000);
-    return "refused";
+    // Validation messages name the column. Under the question, or beside its
+    // label, "This answer" is the one they mean.
+    return {
+      refused: (result.error || "We could not save this answer.").replace(
+        `"${field}"`,
+        "This answer",
+      ),
+    };
   };
 
   const { waiting, queue } = usePendingWrites<AnswerValue>({
@@ -427,7 +449,6 @@ export default function BenchmarkingSurveyForm({
   const handleFieldChange = useCallback(
     (field: string, value: AnswerValue) => {
       setFormData((prev) => ({ ...prev, [field]: value }));
-      setSaveError(null);
 
       if (isReadOnly) return;
 
@@ -556,25 +577,32 @@ export default function BenchmarkingSurveyForm({
     store would fill in the box it had been sent to and still be looking at a
     message telling it the box was empty. missingRequired is already derived
     from formData, so watching it is enough.
-  */
-  useEffect(() => {
-    if (
-      highlight?.why === "required" &&
-      !missingRequired.some((m) => m.field === highlight.field)
-    ) {
-      setHighlight(null);
-    }
-    if (submitError && missingRequired.length === 0 && !iaeaContradiction) {
-      setSubmitError(null);
-    }
-  }, [missingRequired, highlight, submitError, iaeaContradiction]);
 
-  const handleSubmit = async () => {
+    Done while rendering rather than in an effect, so the stale complaint is
+    never painted first: React renders again at once with it gone.
+  */
+  if (
+    highlight?.why === "required" &&
+    !missingRequired.some((m) => m.field === highlight.field)
+  ) {
+    setHighlight(null);
+  }
+  if (
+    submitError &&
+    submitErrorResolved(submitError.about, {
+      answersOutstanding: missingRequired.length > 0 || Boolean(iaeaContradiction),
+      hasSales: hasAnySales(gmCategories, cmCategories),
+    })
+  ) {
+    setSubmitError(null);
+  }
+
+  const handleSubmit = async (withoutRefused = false) => {
     // Take them to the first gap rather than naming it and leaving them to
     // hunt: the survey is ten sections long and the name of a field is not a
     // location.
     if (iaeaContradiction) {
-      setSubmitError(iaeaContradiction.message);
+      setSubmitError({ text: iaeaContradiction.message, about: "answers" });
       goToSection(iaeaContradiction.sectionIdx, iaeaContradiction.field, "required");
       return;
     }
@@ -586,9 +614,10 @@ export default function BenchmarkingSurveyForm({
       touches.
     */
     if (!hasAnySales(gmCategories, cmCategories)) {
-      setSubmitError(
-        "There are no sales figures anywhere yet. Add what you sold in General Merchandise or Course Materials before filing.",
-      );
+      setSubmitError({
+        text: "There are no sales figures anywhere yet. Add what you sold in General Merchandise or Course Materials before filing.",
+        about: "sales",
+      });
       const idx = sections.findIndex((x) => x.id === "general_merchandise");
       if (idx >= 0) goToSection(idx);
       return;
@@ -596,11 +625,13 @@ export default function BenchmarkingSurveyForm({
 
     if (missingRequired.length > 0) {
       const first = missingRequired[0];
-      setSubmitError(
-        missingRequired.length === 1
-          ? `“${first.label}” is still needed, in ${first.section}.`
-          : `${missingRequired.length} required answers are still missing. The first is “${first.label}”, in ${first.section}.`,
-      );
+      setSubmitError({
+        text:
+          missingRequired.length === 1
+            ? `“${first.label}” is still needed, in ${first.section}.`
+            : `${missingRequired.length} required answers are still missing. The first is “${first.label}”, in ${first.section}.`,
+        about: "answers",
+      });
       goToSection(first.sectionIdx, first.field, "required");
       return;
     }
@@ -608,21 +639,34 @@ export default function BenchmarkingSurveyForm({
     setIsSubmitting(true);
     setSubmitError(null);
 
-    // ⛔ Nothing unsaved may be filed over: submitting fills every empty figure
-    // from last year, so a figure still waiting here would be filed as theirs.
+    // ⛔ Nothing still on its way may be filed over: submitting fills every
+    // empty figure from last year, so a figure waiting here would be filed as
+    // theirs.
     await queue.flush();
-    const unsaved = queue.entries().length;
-    if (unsaved > 0) {
-      setSubmitError(
-        unsaved === 1
-          ? "One answer has not saved yet, so the survey was not submitted."
-          : `${unsaved} answers have not saved yet, so the survey was not submitted.`,
-      );
+    const notSaved = queue.entries();
+    /*
+      Stop, say which, and let them decide. The list above the questions names
+      each one.
+
+      An answer that did not get through will save on its own, so submitting
+      waits for it. One the server refused will not, and ⛔ that is never a dead
+      end: a refusal may be our fault, as the store-in-store one was, and a
+      store cannot be stuck on the deadline behind a question it has no way to
+      save. "Submit without it" files over a refusal, and only a refusal.
+    */
+    const stillSaving = notSaved.some((e) => e.failed || e.refused === undefined);
+    if (stillSaving || (notSaved.length > 0 && !withoutRefused)) {
+      setSubmitHeld(true);
       setIsSubmitting(false);
+      formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
+    setSubmitHeld(false);
 
-    const result = await submitBenchmarkingSurvey(benchmarkingId);
+    // A reply that never came does not mean the submission did not arrive.
+    const result = await submitBenchmarkingSurvey(benchmarkingId).catch(() =>
+      noReply("We lost the connection, so we do not know if your survey was submitted. Reload the page to check."),
+    );
     if (result.success) {
       // Figures the store left as last year's. Named rather than applied
       // silently — carry-forward cannot tell a deliberate blank from an
@@ -631,7 +675,11 @@ export default function BenchmarkingSurveyForm({
       setCarriedForward(result.carriedForward ?? []);
       setFormData((prev) => ({ ...prev, status: "submitted" }));
     } else {
-      setSubmitError(result.error || "Failed to submit survey");
+      setSubmitError({
+        text: result.error || "We could not submit your survey.",
+        about: "request",
+      });
+      formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
     setIsSubmitting(false);
   };
@@ -641,11 +689,14 @@ export default function BenchmarkingSurveyForm({
     setIsSubmitting(true);
     setSubmitError(null);
 
-    const result = await amendBenchmarkingSurvey(benchmarkingId);
+    const result = await amendBenchmarkingSurvey(benchmarkingId).catch(() => noReply());
     if (result.success) {
       setFormData((prev) => ({ ...prev, status: "draft" }));
     } else {
-      setSubmitError(result.error || "Failed to amend survey");
+      setSubmitError({
+        text: result.error || "We could not open your survey for changes.",
+        about: "request",
+      });
     }
     setIsSubmitting(false);
   };
@@ -662,13 +713,62 @@ export default function BenchmarkingSurveyForm({
     };
   }, [queue]);
 
-  const unsavedCount = waiting.filter((w) => w.failed).length;
   const signedOut = !isReadOnly && ownerId !== null && (refusedAsSignedOut || user === null);
+
+  /**
+   * The answers on screen that are not in the database, as the questions they
+   * belong to, in the order asked. Read from the queue still holding them, so
+   * an answer comes off this list by saving and in no other way.
+   *
+   * ⛔ A refusal used to be one message for the whole form, cleared after eight
+   * seconds and by the next keystroke anywhere, beside an indicator promising a
+   * retry nothing performed. Seven schools had their store-in-store answer
+   * refused in November 2026, and five of them went on to file without it.
+   */
+  const unsavedAnswers = useMemo(() => {
+    const notSaved = new Map(
+      waiting.filter((w) => w.failed || w.refused !== undefined).map((w) => [w.id, w]),
+    );
+    // A refusal is named until the answer saves, even while a new one is typed.
+    const why = (w: { refused?: string }) =>
+      w.refused ??
+      (signedOut ? "It will save once you sign in again." : "We will keep trying.");
+    const located = sections.flatMap((section, sectionIdx) =>
+      section.fields
+        .filter((f) => notSaved.has(f.name))
+        .map((f) => {
+          const w = notSaved.get(f.name)!;
+          return { field: f.name, label: f.label, sectionIdx, retrying: w.failed, error: why(w) };
+        }),
+    );
+    // A few answers are written by an editor rather than a config field, so they
+    // have no label here. Losing one of those unannounced is the same loss.
+    const known = new Set(located.map((u) => u.field));
+    const others = [...notSaved.values()]
+      .filter((w) => !known.has(w.id))
+      .map((w) => ({
+        field: w.id,
+        label: null,
+        sectionIdx: null,
+        retrying: w.failed,
+        error: why(w),
+      }));
+    return [...located, ...others];
+  }, [sections, waiting, signedOut]);
+
+  const unsavedErrors = useMemo(
+    () => Object.fromEntries(unsavedAnswers.map((u) => [u.field, u.error])),
+    [unsavedAnswers],
+  );
+  const stillTrying = unsavedAnswers.filter((u) => u.retrying).length;
+  /** Waiting to go, as opposed to sent and turned down. */
+  const willSaveOnTheirOwn = waiting.filter((w) => w.refused === undefined).length;
 
   const priorData = priorYearData as unknown as Record<string, unknown> | null;
 
   const sectionProps = {
     highlightField,
+    unsavedErrors,
     formData,
     priorYearData: priorData,
     onFieldChange: handleFieldChange,
@@ -735,9 +835,11 @@ export default function BenchmarkingSurveyForm({
             </h1>
             <p className="text-gray-600 mt-1">{organizationName}</p>
           </div>
+          {/* ⛔ Never "Saved" while something is not: the next question going in
+              says nothing about the one before it. */}
           <SaveIndicator
             status={
-              unsavedCount > 0
+              unsavedAnswers.length > 0
                 ? "error"
                 : waiting.length > 0
                   ? "saving"
@@ -745,7 +847,8 @@ export default function BenchmarkingSurveyForm({
                     ? "saved"
                     : "idle"
             }
-            unsavedCount={unsavedCount}
+            unsavedCount={unsavedAnswers.length}
+            stillTrying={stillTrying > 0}
             signedOut={signedOut}
             lastSaved={lastSaved}
             isSubmitted={isSubmitted}
@@ -897,8 +1000,8 @@ export default function BenchmarkingSurveyForm({
 
       {/* Error display */}
       {submitError && (
-        <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4 text-red-800">
-          {submitError}
+        <div role="alert" className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4 text-red-800">
+          {submitError.text}
         </div>
       )}
 
@@ -918,20 +1021,82 @@ export default function BenchmarkingSurveyForm({
             Sign in in a new tab
           </a>
           , then come back here.
-          {waiting.length > 0 &&
+          {willSaveOnTheirOwn > 0 &&
             ` ${
-              waiting.length === 1 ? "The answer" : `The ${waiting.length} answers`
-            } you entered will save on ${waiting.length === 1 ? "its" : "their"} own.`}
+              willSaveOnTheirOwn === 1 ? "The answer" : `The ${willSaveOnTheirOwn} answers`
+            } you entered will save on ${willSaveOnTheirOwn === 1 ? "its" : "their"} own.`}
         </div>
       )}
 
-      {/* Inline save validation error */}
-      {saveError && (
-        <div className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800 flex items-center gap-2">
-          <svg className="w-4 h-4 text-amber-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-            <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-          </svg>
-          {saveError}
+      {/*
+        Stays until each answer saves, through every section and the review,
+        because the question it is about is usually three screens up by the time
+        the save comes back. Shown after filing too, for an answer that was left
+        out of it.
+      */}
+      {unsavedAnswers.length > 0 && (
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border-l-4 border-red-600 bg-red-50 p-3 text-red-900"
+        >
+          <p className="text-sm font-semibold">
+            {unsavedAnswers.length === 1
+              ? "One of your answers is not saved"
+              : `${unsavedAnswers.length} of your answers are not saved`}
+          </p>
+          <ul className="mt-1 space-y-1">
+            {unsavedAnswers.map((u) => (
+              <li key={u.field} className="text-xs">
+                {u.sectionIdx !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => goToSection(u.sectionIdx, u.field, "review")}
+                    className="font-medium underline underline-offset-4"
+                  >
+                    {u.label}
+                  </button>
+                ) : null}{" "}
+                {u.error}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs">
+            You can still see what you typed, but it is not part of your survey
+            until it saves.
+            {unsavedAnswers.some((u) => !u.retrying) &&
+              " If an answer will not save, flag the question so we can look into it."}
+          </p>
+          {submitHeld && !isSubmitted && (
+            <div className="mt-2 border-t border-red-200 pt-2 text-xs">
+              {stillTrying > 0 ? (
+                <p className="font-medium">
+                  Your survey was not submitted, because{" "}
+                  {stillTrying === 1
+                    ? "an answer has not saved yet. Submit again once it has."
+                    : `${stillTrying} answers have not saved yet. Submit again once they have.`}
+                </p>
+              ) : (
+                <>
+                  <p className="font-medium">
+                    Your survey was not submitted. If you submit now,{" "}
+                    {unsavedAnswers.length === 1
+                      ? "this answer will be left out."
+                      : "these answers will be left out."}
+                  </p>
+                  {reviewingAll && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSubmit(true)}
+                      disabled={isSubmitting}
+                      className="mt-1 font-medium underline underline-offset-4 disabled:opacity-50"
+                    >
+                      {unsavedAnswers.length === 1 ? "Submit without it" : "Submit without them"}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1198,7 +1363,7 @@ export default function BenchmarkingSurveyForm({
             */
             !isSubmitted && (
               <button
-                onClick={handleSubmit}
+                onClick={() => void handleSubmit()}
                 disabled={isSubmitting}
                 className="px-8 py-2.5 text-sm font-medium text-white bg-[#EE2A2E] rounded-lg hover:bg-[#D92327] disabled:opacity-50"
               >
@@ -1260,12 +1425,15 @@ export default function BenchmarkingSurveyForm({
 function SaveIndicator({
   status,
   unsavedCount,
+  stillTrying,
   signedOut,
   lastSaved,
   isSubmitted,
 }: {
   status: "idle" | "saving" | "saved" | "error";
   unsavedCount: number;
+  /** At least one of them did not get through, and is sent again. */
+  stillTrying: boolean;
   signedOut: boolean;
   lastSaved: Date | null;
   isSubmitted: boolean;
@@ -1290,8 +1458,8 @@ function SaveIndicator({
       )}
       {status === "error" && (
         <span className="text-red-600">
-          {unsavedCount === 1 ? "1 answer" : `${unsavedCount} answers`} not saved yet
-          {signedOut ? "" : ", retrying"}
+          {unsavedCount === 1 ? "1 answer" : `${unsavedCount} answers`} not saved
+          {stillTrying ? (signedOut ? " yet" : " yet, retrying") : ""}
         </span>
       )}
       {status === "idle" && lastSaved && (

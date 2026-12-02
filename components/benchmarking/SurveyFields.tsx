@@ -32,6 +32,8 @@ export interface SurveySectionProps {
    * section is not telling them where it is.
    */
   highlightField?: string | null;
+  /** Why an answer on screen is not in the database, by field. */
+  unsavedErrors?: Record<string, string>;
 }
 
 // ─────────────────────────────────────────────────────────────────

@@ -23,7 +23,7 @@ function server() {
     async send(id: string, value: unknown): Promise<SendResult> {
       calls.push(id);
       if (!this.signedIn) return "retry";
-      if (this.refuse.has(id)) return "refused";
+      if (this.refuse.has(id)) return { refused: `${id} is not allowed` };
       saved[id] = value;
       return "saved";
     },
@@ -143,14 +143,52 @@ describe("pending writes", () => {
     expect(api.calls).toEqual(["a", "b"]);
   });
 
-  it("drops what the server refuses outright, and does not let it block the rest", async () => {
+  it("⛔ keeps what the server refuses, with its reason, and does not let it block the rest", async () => {
     const { api, queue } = setup();
     api.refuse.add("bad");
     queue.put("bad", "x");
     queue.put("good", 1);
     await queue.flush();
     expect(api.saved).toEqual({ good: 1 });
+    expect(queue.entries()).toEqual([
+      { id: "bad", value: "x", failed: false, refused: "bad is not allowed" },
+    ]);
+  });
+
+  it("does not send a refused value again, however often it resends", async () => {
+    const { api, queue } = setup();
+    api.refuse.add("bad");
+    queue.put("bad", "x");
+    await queue.flush();
+    await queue.flush();
+    expect(api.calls).toEqual(["bad"]);
+  });
+
+  it("keeps the refusal showing while a new value is typed, until that one saves", async () => {
+    const { api, queue } = setup();
+    api.refuse.add("bad");
+    queue.put("bad", "x");
+    await queue.send("bad");
+
+    queue.put("bad", "y");
+    expect(queue.entries()[0].refused).toBe("bad is not allowed");
+
+    api.refuse.delete("bad");
+    await queue.flush();
+    expect(api.saved).toEqual({ bad: "y" });
     expect(queue.entries()).toEqual([]);
+  });
+
+  it("a new value that does not get through is waiting to resend, not refused", async () => {
+    const { api, queue } = setup();
+    api.refuse.add("bad");
+    queue.put("bad", "x");
+    await queue.send("bad");
+
+    api.signedIn = false;
+    queue.put("bad", "y");
+    await queue.send("bad");
+    expect(queue.entries()).toEqual([{ id: "bad", value: "y", failed: true }]);
   });
 
   it("treats a thrown error as not getting through", async () => {

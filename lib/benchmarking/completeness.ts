@@ -164,3 +164,23 @@ export function hasAnySales(
     ),
   );
 }
+
+/** What a complaint at submit is about, which decides when it stops being true. */
+export type SubmitErrorAbout = "answers" | "sales" | "request";
+
+/**
+ * Whether a complaint at submit has been dealt with and may be cleared.
+ *
+ * ⛔ "request" is the server saying no, and nothing typed into the form makes
+ * that untrue. It stays until the next attempt. All three used to be cleared as
+ * soon as no required answer was missing, which is precisely when the other two
+ * appear: a store pressed Submit and nothing seemed to happen.
+ */
+export function submitErrorResolved(
+  about: SubmitErrorAbout,
+  now: { answersOutstanding: boolean; hasSales: boolean },
+): boolean {
+  if (about === "answers") return !now.answersOutstanding;
+  if (about === "sales") return now.hasSales;
+  return false;
+}

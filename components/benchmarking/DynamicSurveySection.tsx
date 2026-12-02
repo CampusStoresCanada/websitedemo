@@ -104,6 +104,7 @@ function FieldRenderer({
   organizationName,
   organizationProvince,
   highlightField,
+  unsavedErrors,
 }: { field: FieldConfig } & SurveySectionProps) {
   const highlighted = highlightField === field.name;
   /*
@@ -239,6 +240,11 @@ function FieldRenderer({
       }`}
     >
       {children}
+      {unsavedErrors?.[field.name] && (
+        <p className="-mt-2 mb-4 text-xs font-medium text-red-700">
+          Not saved. {unsavedErrors[field.name]}
+        </p>
+      )}
       {field.example && (
         <div className="-mt-2 mb-4 rounded border border-slate-200 bg-slate-50 px-3 py-2">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">

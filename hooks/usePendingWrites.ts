@@ -11,19 +11,27 @@ import { useEffect, useRef, useState } from "react";
  */
 
 /**
- * - `saved`    the server has it
- * - `refused`  the server said no, and asking again would get the same answer
- * - `retry`    it did not get through: no connection, signed out, server busy
+ * - `saved`      the server has it
+ * - `retry`      it did not get through: no connection, signed out, server busy
+ * - `{ refused }` the server said no, and why. Asking again would get the same
+ *                answer, so it is not resent, but it is kept until a new value
+ *                for it saves: it is still not saved, and the person has to see
+ *                that rather than have it quietly dropped.
  */
-export type SendResult = "saved" | "refused" | "retry";
+export type SendResult = "saved" | "retry" | { refused: string };
 
 type SendWrite<T> = (id: string, value: T) => Promise<SendResult>;
 
 export interface PendingWrite<T> {
   id: string;
   value: T;
-  /** Sent at least once and did not get through. */
+  /** The last attempt did not get through. */
   failed: boolean;
+  /**
+   * The last attempt was turned down, in the server's words. Stays while a
+   * newer value is typed, so the person is not told it is fine before it is.
+   */
+  refused?: string;
 }
 
 type PendingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -37,7 +45,7 @@ export interface PendingWrites<T> {
   send: (id: string) => Promise<void>;
   /** Send with this from now on. */
   sendWith: (send: SendWrite<T>) => void;
-  /** Send everything waiting, each once. */
+  /** Send everything waiting, each once, except a value already turned down. */
   flush: () => Promise<void>;
   /** Pick up what an earlier page load left behind. Returns what it found. */
   load: () => PendingWrite<T>[];
@@ -53,6 +61,8 @@ export function createPendingWrites<T>(options: {
   const { key, getStorage, onChange } = options;
   let sendToServer = options.send;
   const waiting = new Map<string, PendingWrite<T>>();
+  /** Ids whose current value the server refused. A new value takes it off. */
+  const turnedDown = new Set<string>();
   const inFlight = new Map<string, Promise<void>>();
   let flushing: Promise<void> | null = null;
 
@@ -89,17 +99,27 @@ export function createPendingWrites<T>(options: {
       if (result === "retry") {
         const current = waiting.get(id);
         if (current) {
-          waiting.set(id, { ...current, failed: true });
+          // Not through, which says nothing about whether it would be refused.
+          waiting.set(id, { id, value: current.value, failed: true });
+          turnedDown.delete(id);
           changed();
         }
         return;
       }
       if (replaced) continue;
 
+      if (result !== "saved") {
+        waiting.set(id, { id, value: sent.value, failed: false, refused: result.refused });
+        turnedDown.add(id);
+        changed();
+        return;
+      }
+
       waiting.delete(id);
+      turnedDown.delete(id);
       changed();
       // It is getting through again, so send whatever did not.
-      if (result === "saved" && entries().some((e) => e.failed)) void flush();
+      if (entries().some((e) => e.failed)) void flush();
       return;
     }
   };
@@ -116,7 +136,7 @@ export function createPendingWrites<T>(options: {
   const flush = (): Promise<void> => {
     if (flushing) return flushing;
     flushing = (async () => {
-      for (const id of [...waiting.keys()]) await send(id);
+      for (const id of [...waiting.keys()]) if (!turnedDown.has(id)) await send(id);
     })().finally(() => {
       flushing = null;
     });
@@ -131,7 +151,14 @@ export function createPendingWrites<T>(options: {
       sendToServer = next;
     },
     put(id, value, failed = false) {
-      waiting.set(id, { id, value, failed: failed || (waiting.get(id)?.failed ?? false) });
+      const before = waiting.get(id);
+      waiting.set(id, {
+        id,
+        value,
+        failed: failed || (before?.failed ?? false),
+        ...(before?.refused !== undefined ? { refused: before.refused } : {}),
+      });
+      turnedDown.delete(id);
       changed();
     },
     load() {
@@ -153,6 +180,7 @@ export function createPendingWrites<T>(options: {
     },
     clear() {
       waiting.clear();
+      turnedDown.clear();
       changed();
     },
   };
