@@ -22,12 +22,22 @@ export type FieldType =
   | "multiselect"  // text[] column — zero or more values, stored as an array
   | "boolean";     // true / false / null
 
+/**
+ * The dropdown option that opens the box for a typed answer.
+ *
+ * Never stored: choosing it reveals the input, and what they type replaces it.
+ * A submission holding this string would mean somebody opened the box and left
+ * it empty, which is the same as not answering.
+ */
+export const OTHER_SENTINEL = "Something else";
+
 export interface FieldDef {
   type: FieldType;
   /** For select fields: the allowed values */
   options?: string[];
   /**
-   * multiselect only: the options are a prompt, not a closed set.
+   * select / multiselect: the options are a prompt, not a closed set. Has to
+   * match the field config, which is what puts the box on screen.
    *
    * Every one of these lists already has a tail of things stores added
    * themselves — "Gown Rentals for Graduation Photography", "Lottery ticket
@@ -36,6 +46,15 @@ export interface FieldDef {
    * answer is unwelcome.
    */
   allowOther?: boolean;
+  /**
+   * text / text_long only: one typed answer whose column is text[].
+   *
+   * Stored as a one-item list, whole. ⛔ Never split on commas the way a
+   * multiselect string is: this is a sentence somebody wrote, and a comma in it
+   * is punctuation. Memorial's 2025 answer is one entry reading "Medical
+   * Reference Books, Trade Books".
+   */
+  storedAsList?: boolean;
   /** Max length for text fields (defaults to 500) */
   maxLength?: number;
   /**
@@ -80,7 +99,7 @@ export const FIELD_REGISTRY: Record<string, FieldDef> = {
   is_semester_based:       { type: "boolean" },
   fiscal_year_end_month:   { type: "select", options: ["January","February","March","April","May","June","July","August","September","October","November","December"] },
   fiscal_year_end_day:     { type: "select", options: Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, "0")) },
-  inventory_count_style:   { type: "select", options: ["Annual", "Bi-annual", "Cycle Counts", "Other"] },
+  inventory_count_style:   { type: "select", allowOther: true, options: ["Annual", "Bi-annual", "Cycle Counts", "Other"] },
   inventory_count_style_other: { type: "text", maxLength: 300 },
   does_book_buyback:       { type: "boolean" },
   sqft_salesfloor:         { type: "integer", min: 0, max: 500000 },
@@ -160,8 +179,8 @@ export const FIELD_REGISTRY: Record<string, FieldDef> = {
   social_media_run_by:     { type: "select", options: ["Store staff, as part of their job", "A student employee", "A dedicated marketing person", "The institution's marketing department", "An agency", "Nobody in particular"] },
   services_offered:        { type: "multiselect", allowOther: true, options: ["Sponsorships", "Transit or Parking Pass Sales", "Locker Sales", "Print / Photocopy Service", "Campus Card Services", "Post Office", "Student Mail Services", "Campus Mail"] },
   shopping_services:       { type: "multiselect", allowOther: true, options: ["In-Store Pick-up", "Ship from Store", "Order on Web", "Custom Orders", "Return to Store", "Special Orders", "Customer Service Kiosk", "Graduation Regalia", "Residence Delivery", "Locker Pick-up", "Competitive Price Guarantee", "Personal Shopper"] },
-  store_in_stores:         { type: "text_long" },
-  physical_inventory_schedule: { type: "text" },
+  store_in_stores:         { type: "text_long", storedAsList: true },
+  physical_inventory_schedule: { type: "text", storedAsList: true },
 
   // ── Section 8: Store Operations & New KPIs ──
   weekday_hours_open:      { type: "text", maxLength: 20 },
@@ -190,11 +209,11 @@ export const FIELD_REGISTRY: Record<string, FieldDef> = {
   // Registered rather than left to resolveConfiguredFieldDef, which exists for
   // questions added through the editor. These ship in DEFAULT_FIELD_CONFIG, so
   // they belong here and save without the extra config lookup.
-  ia_ea_program_type:      { type: "select", options: ["Inclusive Access", "Equitable Access", "Both", "Neither", "Other"] },
+  ia_ea_program_type:      { type: "select", allowOther: true, options: ["Inclusive Access", "Equitable Access", "Both", "Neither", "Other"] },
   ia_ea_program_type_other:{ type: "text", maxLength: 200 },
-  ia_ea_enrolment_model:   { type: "select", options: ["Opt-in", "Opt-out", "Other"] },
+  ia_ea_enrolment_model:   { type: "select", allowOther: true, options: ["Opt-in", "Opt-out", "Other"] },
   ia_ea_enrolment_model_other: { type: "text", maxLength: 200 },
-  ia_ea_collection_model:  { type: "select", options: ["We collect the sales", "It flows through student fees", "Other"] },
+  ia_ea_collection_model:  { type: "select", allowOther: true, options: ["We collect the sales", "It flows through student fees", "Other"] },
   ia_ea_collection_model_other:{ type: "text", maxLength: 200 },
 
   // ── §5 Campus Contributions ──
@@ -251,7 +270,7 @@ export const FIELD_REGISTRY: Record<string, FieldDef> = {
   },
 
   // ── §6 Benefits, told apart from wages ──
-  benefits_paid_by:             { type: "select", options: ["The store pays them", "The institution pays them centrally", "Split between the store and the institution", "Staff are not eligible for benefits"] },
+  benefits_paid_by:             { type: "select", allowOther: true, options: ["The store pays them", "The institution pays them centrally", "Split between the store and the institution", "Staff are not eligible for benefits"] },
   benefits_total:               { type: "currency", min: 0 },
   benefits_full_time:           { type: "currency", min: 0 },
   benefits_part_time:           { type: "currency", min: 0 },

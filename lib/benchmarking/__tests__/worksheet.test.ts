@@ -147,6 +147,16 @@ describe("historic values", () => {
     expect(ia.priorValues[0]).toBe("Yes");
   });
 
+  it("prints a typed answer held as a list as words, not as an array", () => {
+    const w = buildWorksheet({
+      ...base,
+      config: DEFAULT_FIELD_CONFIG,
+      priorRows: [{ fiscal_year: 2025, store_in_stores: ["Convenience Store", "Coffee Shop"] }],
+    });
+    const line = w.sections.flatMap((x) => x.lines).find((l) => l.name === "store_in_stores")!;
+    expect(line.priorValues[0]).toBe("Convenience Store, Coffee Shop");
+  });
+
   it("never pulls a future or current year into the history columns", () => {
     const w = buildWorksheet({
       ...base,

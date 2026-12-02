@@ -56,6 +56,17 @@ export function formatNumber(value: unknown): string {
   return new Intl.NumberFormat("en-CA").format(num);
 }
 
+/**
+ * What a text box shows for a stored answer.
+ *
+ * Some typed answers live in a text[] column (storedAsList in the registry),
+ * and String() on an array of two reads "a,b".
+ */
+function textValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return Array.isArray(value) ? value.join(", ") : String(value);
+}
+
 /** Parse a currency string back to number (strips $, commas, spaces) */
 function parseCurrencyInput(value: string): number | null {
   const cleaned = value.replace(/[$,\s]/g, "").trim();
@@ -603,10 +614,7 @@ export function TextField({
   maxLength?: number;
   tooltip?: string;
 } & Pick<SurveySectionProps, "formData" | "onFieldChange" | "isReadOnly">) {
-  const currentValue = formData[field];
-  const [localValue, setLocalValue] = useState(
-    currentValue != null ? String(currentValue) : ""
-  );
+  const [localValue, setLocalValue] = useState(textValue(formData[field]));
   const limit = maxLength ?? 500;
   const isNearLimit = localValue.length > limit * 0.9;
 
@@ -667,10 +675,7 @@ export function TextLongField({
   maxLength?: number;
   tooltip?: string;
 } & Pick<SurveySectionProps, "formData" | "onFieldChange" | "isReadOnly">) {
-  const currentValue = formData[field];
-  const [localValue, setLocalValue] = useState(
-    currentValue != null ? String(currentValue) : ""
-  );
+  const [localValue, setLocalValue] = useState(textValue(formData[field]));
   const limit = maxLength ?? 2000;
   const isNearLimit = localValue.length > limit * 0.9;
 

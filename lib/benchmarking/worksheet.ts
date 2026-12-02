@@ -274,7 +274,8 @@ function formatValue(value: unknown, type: FieldConfig["type"]): string | null {
       return picked.length ? picked.join(", ") : null;
     }
     default: {
-      const s = String(value).trim();
+      // A typed answer can be held in a text[] column (storedAsList).
+      const s = (Array.isArray(value) ? value.filter(Boolean).join(", ") : String(value)).trim();
       if (!s) return null;
       // A long free-text answer is not useful in a narrow print column, and
       // truncating silently would misrepresent what they said last year.

@@ -22,15 +22,7 @@ import {
   type SurveySectionProps,
 } from "./SurveyFields";
 import { matchesShowIf } from "@/lib/benchmarking/show-if";
-
-/**
- * The option that opens the free-text box on an allowOther select.
- *
- * Never stored: choosing it reveals the input, and what they type replaces it.
- * A submission holding this string would mean somebody opened the box and left
- * it empty, which is the same as not answering.
- */
-const OTHER_SENTINEL = "Something else";
+import { OTHER_SENTINEL } from "@/lib/benchmarking/field-registry";
 
 interface DynamicSurveySectionProps extends SurveySectionProps {
   sectionConfig: SectionConfig;
@@ -121,6 +113,8 @@ function FieldRenderer({
     persisting it would put the words "Something else" into a submission.
   */
   const [wantsOther, setWantsOther] = useState(false);
+  /** The multiselect answer still sitting in that box: saved, and editable there. */
+  const [inBox, setInBox] = useState<string | null>(null);
   const indent = field.indent;
   const indentClass =
     indent === true || indent === 1
@@ -407,13 +401,33 @@ function FieldRenderer({
       const selected: string[] = Array.isArray(formData[field.name])
         ? (formData[field.name] as string[])
         : [];
-      const extras = selected.filter((v) => !(field.options ?? []).includes(v));
+      const extras = selected.filter(
+        (v) => !(field.options ?? []).includes(v) && v !== inBox,
+      );
       const toggle = (opt: string) => {
         if (isReadOnly) return;
         const next = selected.includes(opt)
           ? selected.filter((v) => v !== opt)
           : [...selected, opt];
         onFieldChange(field.name, next);
+      };
+      /*
+        Leaving the box saves what is in it, the same as the dropdowns above. It
+        was Enter only, so text typed and clicked away from stayed there looking
+        like an answer and was never sent.
+
+        Left in the box rather than made a chip: a chip row appearing on the way
+        to "Next section" moves the button out from under the click. Enter makes
+        it a chip and empties the box for another.
+      */
+      const saveTyped = (input: HTMLInputElement, another: boolean) => {
+        const v = input.value.trim();
+        const others = selected.filter((x) => x !== inBox);
+        const isNew = v !== "" && !others.includes(v);
+        const next = isNew ? [...others, v] : others;
+        if (next.join("\n") !== selected.join("\n")) onFieldChange(field.name, next);
+        setInBox(isNew && !another ? v : null);
+        if (another) input.value = "";
       };
 
       return wrapper(
@@ -479,7 +493,10 @@ function FieldRenderer({
               <input
                 type="checkbox"
                 checked={wantsOther}
-                onChange={() => setWantsOther((v) => !v)}
+                onChange={() => {
+                  setWantsOther((v) => !v);
+                  setInBox(null);
+                }}
               />
               Something else
             </label>
@@ -494,11 +511,9 @@ function FieldRenderer({
               onKeyDown={(e) => {
                 if (e.key !== "Enter") return;
                 e.preventDefault();
-                const v = e.currentTarget.value.trim();
-                if (!v || selected.includes(v)) return;
-                onFieldChange(field.name, [...selected, v]);
-                e.currentTarget.value = "";
+                saveTyped(e.currentTarget, true);
               }}
+              onBlur={(e) => saveTyped(e.currentTarget, false)}
             />
           )}
         </div>,

@@ -2,7 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { FieldType, FieldDef } from "@/lib/benchmarking/field-registry";
-import { FIELD_REGISTRY } from "@/lib/benchmarking/field-registry";
+import { FIELD_REGISTRY, OTHER_SENTINEL } from "@/lib/benchmarking/field-registry";
 import { RETIRED_FIELDS } from "@/lib/benchmarking/retired-fields";
 import {
   canManageOrganization,
@@ -101,6 +101,12 @@ interface ValidationResult {
   cleanValue: string | number | boolean | string[] | null;
   /** Human-readable error if invalid */
   error?: string;
+}
+
+/** A typed answer in the shape its column holds. Nothing typed is always null. */
+function storedText(def: FieldDef, text: string): string | string[] | null {
+  if (!text) return null;
+  return def.storedAsList ? [text] : text;
 }
 
 function validateFieldValue(
@@ -246,7 +252,7 @@ function validateFieldValue(
       if (sanitized && def.pattern && !def.pattern.test.test(sanitized)) {
         return { valid: false, cleanValue: null, error: def.pattern.message };
       }
-      return { valid: true, cleanValue: sanitized || null };
+      return { valid: true, cleanValue: storedText(def, sanitized) };
     }
 
     case "text_long": {
@@ -259,16 +265,24 @@ function validateFieldValue(
         return { valid: false, cleanValue: null, error: `"${field}" exceeds maximum length of ${maxLen} characters` };
       }
       const sanitized = trimmed.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
-      return { valid: true, cleanValue: sanitized || null };
+      return { valid: true, cleanValue: storedText(def, sanitized) };
     }
 
     case "select": {
       const strVal = String(value).trim();
       if (!strVal) return { valid: true, cleanValue: null };
-      if (!def.options?.includes(strVal)) {
+      if (def.options?.includes(strVal)) return { valid: true, cleanValue: strVal };
+      if (!def.allowOther) {
         return { valid: false, cleanValue: null, error: `"${field}" must be one of: ${def.options?.join(", ")}` };
       }
-      return { valid: true, cleanValue: strVal };
+      // Opening the box is not an answer.
+      if (strVal === OTHER_SENTINEL) return { valid: true, cleanValue: null };
+      const maxLen = def.maxLength ?? 500;
+      if (strVal.length > maxLen) {
+        return { valid: false, cleanValue: null, error: `"${field}" exceeds maximum length of ${maxLen} characters` };
+      }
+      const sanitized = strVal.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+      return { valid: true, cleanValue: sanitized || null };
     }
 
     case "boolean": {
@@ -495,7 +509,7 @@ export async function saveBenchmarkingField(
       console.error(`Error saving benchmarking field ${field}:`, updateError);
       return {
         success: false,
-        error: "Failed to save field",
+        error: "We could not save this answer.",
         // A connection, conflict, capacity or restart error clears on its own.
         // Anything else is about the value, and would fail the same way forever.
         ...(!updateError.code || /^(08|40|53|57)/.test(updateError.code)
