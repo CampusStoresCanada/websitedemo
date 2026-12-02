@@ -44,9 +44,11 @@ vi.mock("next/cache", () => ({
 vi.mock("@/lib/supabase", () => ({ supabase: { from: h.from } }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: h.from }) }));
 vi.mock("@/lib/benchmarking/release", () => ({ releasedFiscalYears: async () => [2025] }));
-vi.mock("@/lib/benchmarking/org-page-visibility", () => ({
+vi.mock("@/lib/benchmarking/org-page-visibility", async (importOriginal) => ({
+  // The pure year and tier rules run as written; only what reads or decides is stood in for.
+  ...(await importOriginal<typeof import("@/lib/benchmarking/org-page-visibility")>()),
   resolveOrgPageBenchmarking: () => ({ show: "none", reason: null }),
-  loadViewerBenchmarkingStanding: async () => ({ filed: false, disclosureLevel: null }),
+  loadViewerBenchmarkingStanding: async () => ({ filed: false, disclosureLevel: null, fiscalYear: null }),
   projectPeerRows: (rows: unknown) => rows,
   mayReceivePeerSet: () => false,
 }));
