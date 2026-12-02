@@ -394,7 +394,9 @@ export async function sendVoteReminder(voteId: string): Promise<boolean> {
 
 /**
  * Closes a vote whose deadline has passed: tallies, sets the outcome, and
- * comments the result. Never executes the approval — a human does that.
+ * comments the result. Never executes the approval — a human does that. A
+ * carried vote whose application a human already approved is recorded as
+ * executed, with that approval's time and actor.
  */
 export async function closeVote(
   voteId: string
@@ -403,7 +405,7 @@ export async function closeVote(
 
   const { data: vote } = await db
     .from("board_votes")
-    .select("id, public_token, status, circle_post_id, board_size, threshold")
+    .select("id, application_id, public_token, status, circle_post_id, board_size, threshold")
     .eq("id", voteId)
     .maybeSingle();
   if (!vote || vote.status !== "open") return null;
@@ -418,6 +420,14 @@ export async function closeVote(
     .from("board_votes")
     .update({ status, decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("id", voteId);
+
+  if (status === "carried" && vote.application_id) {
+    try {
+      await markVoteExecutedIfAlreadyApproved(vote.application_id as string);
+    } catch (err) {
+      console.error("[board/vote-service] recording an earlier approval failed", err);
+    }
+  }
 
   const circle = getCircleGhostClient();
   if (circle && vote.circle_post_id) {
@@ -687,15 +697,52 @@ export async function getVoteSummaries(
   return out;
 }
 
-/** Marks a carried vote as executed. Call after approveApplication() succeeds. */
-export async function markVoteExecuted(applicationId: string, actorProfileId: string): Promise<void> {
+/**
+ * Marks a carried vote as executed. Call after approveApplication() succeeds.
+ * `executedAt` defaults to now; pass the approval's own time when recording
+ * an approval that happened earlier.
+ */
+export async function markVoteExecuted(
+  applicationId: string,
+  actorProfileId: string | null,
+  executedAt: string = new Date().toISOString()
+): Promise<void> {
   const db = createAdminClient();
   await db
     .from("board_votes")
-    .update({ executed_at: new Date().toISOString(), executed_by: actorProfileId })
+    .update({ executed_at: executedAt, executed_by: actorProfileId })
     .eq("application_id", applicationId)
     .eq("status", "carried")
     .is("executed_at", null);
+}
+
+/**
+ * For a vote that has just carried: if staff already approved the application
+ * while the vote was still open, record that approval as the execution.
+ *
+ * Approving mid-vote is normal (enough ballots are in), but at that moment
+ * markVoteExecuted() matches nothing, because it only touches carried votes.
+ * Without this the vote carried with the approval already done and stayed
+ * "waiting to be executed" forever: 7 of 8 carried votes on 2026-12-02.
+ *
+ * Approves nothing. An application that isn't approved yet is left for a
+ * human, as before.
+ */
+export async function markVoteExecutedIfAlreadyApproved(applicationId: string): Promise<boolean> {
+  const db = createAdminClient();
+  const { data: application } = await db
+    .from("signup_applications")
+    .select("status, reviewed_at, reviewed_by")
+    .eq("id", applicationId)
+    .maybeSingle();
+  if (!application || application.status !== "approved" || !application.reviewed_at) return false;
+
+  await markVoteExecuted(
+    applicationId,
+    (application.reviewed_by as string | null) ?? null,
+    application.reviewed_at as string
+  );
+  return true;
 }
 
 /**
