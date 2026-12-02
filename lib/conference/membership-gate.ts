@@ -13,6 +13,19 @@ export type MembershipGateRef = {
   toKind: string;
 };
 
+/**
+ * Does buying at this tier carry a membership at all?
+ *
+ * Members and partners do: a booth for a partner whose membership has run out
+ * brings the renewal with it. CSC's own staff organisation does not — it is
+ * the association, not a member of it, and has no membership to renew. The
+ * cart already asked this; the booth page's note did not, and told CSC staff
+ * that buying a booth would "renew" CSC's membership for $600.
+ */
+export function tierCarriesMembership(buyerTier: string): boolean {
+  return buyerTier === "member" || buyerTier === "partner";
+}
+
 /** Does this org's membership cover the conference's dates? */
 export function membershipCoversConference(
   membershipExpiresAt: string | null,

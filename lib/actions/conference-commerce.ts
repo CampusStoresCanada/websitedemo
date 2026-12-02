@@ -28,6 +28,7 @@ import {
 import {
   MEMBERSHIP_RENEWAL_KIND,
   membershipCoversConference,
+  tierCarriesMembership,
   offerRequiresMembershipRenewal,
 } from "../conference/membership-gate";
 import {
@@ -655,7 +656,9 @@ export async function getConferenceMembershipGateInfo(params: {
       (r) => (Array.isArray(r.target) ? r.target[0] : r.target)?.kind === MEMBERSHIP_RENEWAL_KIND
     );
 
-    if (!gated) {
+    // Same rule as the cart: no membership rides along for a tier that has
+    // none (CSC's own staff organisation), so there is nothing to warn about.
+    if (!gated || !tierCarriesMembership(await loadBuyerTier(params.organizationId))) {
       return { success: true, data: { gated: false, coversConference: true, previewPriceCents: null, newExpiresAt: null } };
     }
 
@@ -1180,7 +1183,7 @@ export async function addOfferToCart(params: {
     const membershipEntityId = offerRequiresMembershipRenewal(
       requiresRefs.map((r) => ({ role: "requires", ...r }))
     );
-    if (membershipEntityId && confRow?.end_date && (buyerTier === "member" || buyerTier === "partner")) {
+    if (membershipEntityId && confRow?.end_date && tierCarriesMembership(buyerTier)) {
       const { data: orgRow } = await adminClient
         .from("organizations")
         .select("membership_expires_at")
