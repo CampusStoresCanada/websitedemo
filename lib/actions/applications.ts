@@ -645,6 +645,11 @@ export async function approveApplication(
      * cart adds the dues line to a booth for a partner with no paid coverage).
      */
     duesOnConferenceInvoice?: boolean;
+    /**
+     * Member only: the store's Student FTE, which prices their dues. The
+     * application form does not ask for it, so the reviewer supplies it.
+     */
+    fte?: number;
   }
 ): Promise<{
   success: boolean;
@@ -652,6 +657,8 @@ export async function approveApplication(
   /** Approved, but something still needs doing: the first invoice failed. */
   warning?: string;
   duplicates?: MergeTarget[];
+  /** Refused before anything was written: a member needs a Student FTE. */
+  needsFte?: true;
 }> {
   const auth = await requireAdmin();
   if (!auth.ok) return { success: false, error: auth.error };
@@ -706,6 +713,26 @@ export async function approveApplication(
     };
   }
 
+  // A member's dues are priced on its Student FTE, and with none the pricing
+  // policy falls back to the highest tier: Georgian Stores, Portage College and
+  // Medicine Hat College were each billed $1,000 that way. Asked after the
+  // duplicate check, so a returning school can still be merged into its old
+  // record without typing an FTE it already has.
+  let memberFte: number | null = null;
+  if (applicationType === "member") {
+    if (options?.fte === undefined) {
+      return {
+        success: false,
+        needsFte: true,
+        error: `Enter ${orgName}'s Student FTE, then approve. Their dues are priced on it, and without one they are billed at the highest tier.`,
+      };
+    }
+    if (!Number.isFinite(options.fte) || options.fte <= 0) {
+      return { success: false, needsFte: true, error: "The Student FTE has to be a number above zero." };
+    }
+    memberFte = options.fte;
+  }
+
   // 1. Create the organization
   const slug = orgName
     .toLowerCase()
@@ -741,6 +768,9 @@ export async function approveApplication(
       postal_code: (appData.postal_code as string) || null,
       primary_category: buildOrgCategoryString(appData),
       company_description: (appData.company_description as string) || null,
+      // Entered by the reviewer, so it stands as an admin's figure, as an edit
+      // on the org page does, until a benchmarking submission refreshes it.
+      ...(memberFte !== null ? { fte: memberFte, fte_is_manual_override: true } : {}),
       tenant_id: "29300837-1d49-45b4-bd09-1c4525c409d1", // the org default tenant
       updated_at: new Date().toISOString(),
     })
@@ -762,6 +792,7 @@ export async function approveApplication(
     program_key: programKey,
     status: "applied",
     status_changed_at: new Date().toISOString(),
+    ...(memberFte !== null ? { fte: memberFte } : {}),
   });
   if (membershipError) {
     console.error("Failed to create membership row:", membershipError);
@@ -819,7 +850,9 @@ export async function approveApplication(
     "approved",
     "admin",
     userId,
-    "Application approved by admin"
+    "Application approved by admin",
+    // Who set the FTE the first invoice is priced on, and to what.
+    memberFte !== null ? { student_fte_entered: memberFte } : undefined
   );
 
   // 4. Create Stripe customer

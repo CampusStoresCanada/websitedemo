@@ -124,6 +124,15 @@ export function ApplicationsReview({
   // Per application: dues go on the partner's conference invoice, so approval
   // sends no dues invoice of its own.
   const [duesOnConference, setDuesOnConference] = useState<Record<string, boolean>>({});
+  // Per member application: the Student FTE their dues are priced on. The
+  // application form does not ask for it.
+  const [memberFtes, setMemberFtes] = useState<Record<string, string>>({});
+  // Per application: the admin said "this is a new org" past the duplicate
+  // warning and was then asked for the FTE, so the next press need not ask again.
+  const [confirmedNewOrg, setConfirmedNewOrg] = useState<Record<string, boolean>>({});
+  // Per application: why the approval stopped to ask for the FTE, shown beside
+  // the field rather than in the banner above the list.
+  const [fteAsks, setFteAsks] = useState<Record<string, string>>({});
   const [duplicateWarning, setDuplicateWarning] = useState<{
     id: string;
     matches: MergeTarget[];
@@ -168,11 +177,16 @@ export function ApplicationsReview({
     setError(null);
     setActionLoading(id);
 
+    setFteAsks((prev) => ({ ...prev, [id]: "" }));
+
     const invoiceDueDate = invoiceDueDates[id] || undefined;
+    const fteText = memberFtes[id]?.trim();
+    const confirmed = confirmDuplicates || confirmedNewOrg[id] === true;
     const result = await approveApplication(id, {
-      confirmDuplicates,
+      confirmDuplicates: confirmed,
       invoiceDueDate,
       duesOnConferenceInvoice: duesOnConference[id] === true,
+      fte: fteText ? Number(fteText) : undefined,
     });
 
     setActionLoading(null);
@@ -180,6 +194,13 @@ export function ApplicationsReview({
     if (!result.success) {
       if (result.duplicates && result.duplicates.length > 0) {
         setDuplicateWarning({ id, matches: result.duplicates });
+        return;
+      }
+      if (result.needsFte) {
+        // Back to the approve row, where the FTE is entered.
+        if (confirmed) setConfirmedNewOrg((prev) => ({ ...prev, [id]: true }));
+        setDuplicateWarning(null);
+        setFteAsks((prev) => ({ ...prev, [id]: result.error ?? "Enter their Student FTE, then approve." }));
         return;
       }
       setError(result.error || "Failed to approve");
@@ -431,6 +452,11 @@ export function ApplicationsReview({
                           onDuesOnConferenceChange={(v) =>
                             setDuesOnConference((prev) => ({ ...prev, [app.id]: v }))
                           }
+                          memberFte={memberFtes[app.id] ?? ""}
+                          onMemberFteChange={(v) =>
+                            setMemberFtes((prev) => ({ ...prev, [app.id]: v }))
+                          }
+                          fteAsk={fteAsks[app.id] || null}
                           onApprove={() => handleApprove(app.id)}
                           onConfirmApproveAnyway={() => handleApprove(app.id, true)}
                           onCancelDuplicateWarning={() => setDuplicateWarning(null)}
@@ -548,6 +574,9 @@ function ExpandedView({
   onInvoiceDueDateChange,
   duesOnConference,
   onDuesOnConferenceChange,
+  memberFte,
+  onMemberFteChange,
+  fteAsk,
   onApprove,
   onConfirmApproveAnyway,
   onCancelDuplicateWarning,
@@ -583,6 +612,10 @@ function ExpandedView({
   onInvoiceDueDateChange: (v: string) => void;
   duesOnConference: boolean;
   onDuesOnConferenceChange: (v: boolean) => void;
+  memberFte: string;
+  onMemberFteChange: (v: string) => void;
+  /** Set when the approval stopped to ask for the FTE: what to tell the admin. */
+  fteAsk: string | null;
   onApprove: () => void;
   onConfirmApproveAnyway: () => void;
   onCancelDuplicateWarning: () => void;
@@ -916,7 +949,7 @@ function ExpandedView({
 
       {/* Actions for pending_review */}
       {canAct && !duplicateWarning && (
-        <div className="flex items-center gap-3 pt-2 border-t border-gray-200">
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-gray-200">
           {isRejecting ? (
             <div className="flex-1 space-y-2">
               <textarea
@@ -963,6 +996,27 @@ function ExpandedView({
                 />
                 {!invoiceDueDate && !duesOnConference && <span className="text-gray-400">30 days</span>}
               </label>
+              {app.application_type === "member" && (
+                <label
+                  className="flex items-center gap-1.5 text-xs text-gray-500"
+                  title="Their dues are priced on it. Without one they would be billed at the highest tier."
+                >
+                  Student FTE
+                  <input
+                    type="number"
+                    min={1}
+                    value={memberFte}
+                    onChange={(e) => onMemberFteChange(e.target.value)}
+                    disabled={isLoading}
+                    autoFocus={fteAsk !== null}
+                    className={`w-24 rounded-md border px-2 py-1 text-xs text-gray-700 disabled:opacity-50 ${
+                      fteAsk ? "border-red-400" : "border-gray-300"
+                    }`}
+                    aria-label="Student FTE, which prices their dues"
+                    aria-invalid={fteAsk !== null}
+                  />
+                </label>
+              )}
               {app.application_type === "partner" && (
                 <label
                   className="flex items-center gap-1.5 text-xs text-gray-500"
@@ -987,6 +1041,10 @@ function ExpandedView({
             </>
           )}
         </div>
+      )}
+
+      {canAct && !duplicateWarning && !isRejecting && fteAsk && (
+        <p className="text-xs font-medium text-red-700">{fteAsk}</p>
       )}
 
       {canDelete && (

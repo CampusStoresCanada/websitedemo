@@ -556,7 +556,7 @@ describe("a failed first invoice is reported, not swallowed", () => {
     mocks.createAdminClient.mockReturnValue(mockDb({ membership_status: null, type: "Member" }));
     mocks.createProgramInvoice.mockRejectedValueOnce(new Error("no province on file"));
 
-    const result = await approveApplication("app-1", { confirmDuplicates: true });
+    const result = await approveApplication("app-1", { confirmDuplicates: true, fte: 9000 });
 
     expect(result.success).toBe(true);
     expect(result.warning).toMatch(/no province on file\. Retry it with Revive & bill/);
@@ -588,7 +588,7 @@ describe("approveApplication", () => {
       linkedContactId: "person-ken",
     });
 
-    await approveApplication("app-1", { confirmDuplicates: true });
+    await approveApplication("app-1", { confirmDuplicates: true, fte: 9000 });
 
     expect(mocks.attachLoginToContact).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -603,9 +603,95 @@ describe("approveApplication", () => {
   it("reuses an existing login without sending a surprise reset code", async () => {
     const db = approvalDb();
 
-    await approveApplication("app-1", { confirmDuplicates: true });
+    await approveApplication("app-1", { confirmDuplicates: true, fte: 9000 });
 
     expect(mocks.attachLoginToContact).toHaveBeenCalled();
     expect(db.auth.admin.generateLink).not.toHaveBeenCalled();
+  });
+
+  it("stops a member with no Student FTE before writing anything", async () => {
+    // Georgian Stores, Portage College and Medicine Hat College were each
+    // approved with no FTE and billed $1,000, the highest tier.
+    approvalDb();
+
+    const result = await approveApplication("app-1", { confirmDuplicates: true });
+
+    expect(result).toMatchObject({ success: false, needsFte: true });
+    expect(result.error).toMatch(/Student FTE/);
+    expect(mocks.inserts).toEqual([]);
+    expect(mocks.appUpdates).toEqual([]);
+    expect(mocks.transitionMembershipState).not.toHaveBeenCalled();
+    expect(mocks.createProgramInvoice).not.toHaveBeenCalled();
+    expect(mocks.applicationApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it("refuses an FTE that is not a number above zero", async () => {
+    approvalDb();
+
+    for (const fte of [0, -5, Number.NaN]) {
+      const result = await approveApplication("app-1", { confirmDuplicates: true, fte });
+      expect(result).toMatchObject({ success: false, needsFte: true });
+    }
+    expect(mocks.inserts).toEqual([]);
+    expect(mocks.createProgramInvoice).not.toHaveBeenCalled();
+  });
+
+  it("shows the duplicate warning first, so a returning school can be merged without an FTE", async () => {
+    approvalDb();
+
+    const result = await approveApplication("app-1");
+
+    expect(result.success).toBe(false);
+    expect(result.needsFte).toBeUndefined();
+    expect(result.duplicates?.map((d) => d.id)).toEqual(["org-rrc"]);
+  });
+
+  it("writes the FTE onto the new org before the first invoice is priced", async () => {
+    approvalDb();
+    mocks.createProgramInvoice.mockImplementationOnce(async () => {
+      // Pricing reads organizations.fte, so it must already be on the row.
+      const org = mocks.inserts.find((i) => i.table === "organizations");
+      expect(org?.values).toMatchObject({ fte: 2271, fte_is_manual_override: true });
+      return { id: "inv-1", stripe_invoice_id: "in_123" };
+    });
+
+    const result = await approveApplication("app-1", { confirmDuplicates: true, fte: 2271 });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.createProgramInvoice).toHaveBeenCalledTimes(1);
+    expect(mocks.inserts).toContainEqual({
+      table: "memberships",
+      values: expect.objectContaining({ program_key: "member", fte: 2271 }),
+    });
+    // The approval's audit row says who set it, and to what.
+    expect(mocks.transitionMembershipState).toHaveBeenCalledWith(
+      expect.any(String),
+      "approved",
+      "admin",
+      "admin-1",
+      "Application approved by admin",
+      { student_fte_entered: 2271 }
+    );
+  });
+
+  it("asks a partner for no FTE, and writes none", async () => {
+    vi.mocked(requireAdmin).mockResolvedValue({ ok: true, ctx: { userId: "admin-1" } } as never);
+    mocks.createAdminClient.mockReturnValue(
+      mockDb(
+        { membership_status: null, type: "Vendor Partner" },
+        {
+          ...APP,
+          application_type: "partner",
+          application_data: { company_name: "Sock Rocket", website: "https://sockrocket.ca" },
+        }
+      )
+    );
+
+    const result = await approveApplication("app-1", { confirmDuplicates: true });
+
+    expect(result).toMatchObject({ success: true });
+    const org = mocks.inserts.find((i) => i.table === "organizations");
+    expect(org?.values).not.toHaveProperty("fte");
+    expect(mocks.createProgramInvoice).toHaveBeenCalledTimes(1);
   });
 });
