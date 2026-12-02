@@ -1,8 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuthenticated, canManageOrganization, isGlobalAdmin } from "@/lib/auth/guards";
-import { loadSeatHoldings, pickMeetingSeat } from "@/lib/conference/seats";
-import { offerRequiresOwnershipOfEntityIds } from "@/lib/conference/ownership-gate";
+import { isExhibitingRegistration, loadSeatHoldings, pickMeetingSeat } from "@/lib/conference/seats";
 import { resolveAccess } from "@/lib/conference/entity-commerce";
 import { deriveAnswers, type ConferenceAnswer } from "@/lib/conference/agenda";
 import {
@@ -220,11 +219,7 @@ export async function loadPersonAgenda(
    */
   const meetingSeat = pickMeetingSeat(seats, byId);
   const meetingSeatEntity = meetingSeat ? byId.get(meetingSeat.entityId) : null;
-  const isExhibitingSeat = meetingSeatEntity
-    ? offerRequiresOwnershipOfEntityIds(meetingSeatEntity.refs).some(
-        (id) => byId.get(id)?.kind === "booth"
-      )
-    : false;
+  const isExhibitingSeat = meetingSeatEntity ? isExhibitingRegistration(meetingSeatEntity.id, byId) : false;
   const meetingRole = isExhibitingSeat ? "exhibitor" : "delegate";
   const timeline = await getConferenceScheduleTimeline(conferenceId, {
     viewerRole: meetingRole,

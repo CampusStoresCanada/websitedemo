@@ -1,6 +1,5 @@
 import type { DelegateProfile, ExhibitorProfile } from "@/lib/scheduler/types";
-import { loadSeatHoldings, takesMeetings, type SeatHolding } from "./seats";
-import { offerRequiresOwnershipOfEntityIds } from "./ownership-gate";
+import { isExhibitingRegistration, loadSeatHoldings, takesMeetings, type SeatHolding } from "./seats";
 import {
   loadBlackoutListsByOrg,
   loadBlackoutListsByContact,
@@ -106,11 +105,7 @@ export async function loadMeetingCandidates(
    */
   const exhibitingTypeIds = new Set<string>();
   for (const entity of entitiesById.values()) {
-    if (entity.kind !== "registration") continue;
-    const requires = offerRequiresOwnershipOfEntityIds(entity.refs);
-    if (requires.some((id) => entitiesById.get(id)?.kind === "booth")) {
-      exhibitingTypeIds.add(entity.id);
-    }
+    if (isExhibitingRegistration(entity.id, entitiesById)) exhibitingTypeIds.add(entity.id);
   }
 
   const orgIds = [...new Set(seats.map((s) => s.organizationId).filter(Boolean))];

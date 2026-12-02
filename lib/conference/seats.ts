@@ -1,6 +1,7 @@
 import { ENTITY_SELECT, buildEntityGraph } from "@/lib/conference/entity-rows";
 import { resolveAccess } from "@/lib/conference/entity-commerce";
 import { grantTypesForKinds } from "@/lib/conference/entity-obligations";
+import { offerRequiresOwnershipOfEntityIds } from "@/lib/conference/ownership-gate";
 import type { BuildEntity } from "@/lib/actions/conference-entities";
 
 /**
@@ -445,6 +446,41 @@ export function takesMeetings(entityId: string, entitiesById: Map<string, BuildE
     .map((id) => entitiesById.get(id)?.kind)
     .filter((kind): kind is string => Boolean(kind));
   return grantTypesForKinds(reachableKinds).includes("meeting_access");
+}
+
+/**
+ * Which side of the meeting table a registration type sits on. An exhibiting
+ * type `requires_ownership_of` a booth: the Connected Exhibitor Staff
+ * Registration does, a Full Conference or Board Registration does not. A
+ * property of the TYPE, the same structural test the badge pipeline uses.
+ *
+ * ⛔ ONE implementation. The scheduler's candidate list and the agenda's
+ * meeting role each kept their own copy of this until 2026-12-02; the
+ * meeting-picks ask needs the same answer, so all three read this.
+ */
+export function isExhibitingRegistration(entityId: string, entitiesById: Map<string, BuildEntity>): boolean {
+  const entity = entitiesById.get(entityId);
+  if (!entity || entity.kind !== "registration") return false;
+  return offerRequiresOwnershipOfEntityIds(entity.refs).some((id) => entitiesById.get(id)?.kind === "booth");
+}
+
+/**
+ * Does whoever holds this seat say for THEMSELVES who they want to meet?
+ *
+ * A registration in the meetings, on the delegate side: Full Conference,
+ * CANCOLL-funded, Board. Not an exhibitor's staff, whose company picks once
+ * for the suite (Steve, 2026-12-02: "Their organization picks who they want to
+ * meet with"). Not CSC staff, whose registration is in no meeting at all.
+ *
+ * The /me picker and the checklist task ask exactly these people, so nobody
+ * is shown a picker they are not being asked to use, or the reverse.
+ */
+export function picksOwnMeetings(entityId: string, entitiesById: Map<string, BuildEntity>): boolean {
+  return (
+    entitiesById.get(entityId)?.kind === "registration" &&
+    takesMeetings(entityId, entitiesById) &&
+    !isExhibitingRegistration(entityId, entitiesById)
+  );
 }
 
 /**

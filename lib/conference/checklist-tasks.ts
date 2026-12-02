@@ -29,7 +29,7 @@ import { isStaffCheckType, type CheckType } from "./checklist-check-types";
 import { ORG_TYPE } from "@/lib/constants/org-types";
 import { parseServiceDetails, type ServiceDetails } from "./service-details";
 import { LEGAL_DOCUMENT_LABELS, type LegalDocumentType } from "../constants/conference";
-import { loadSeatHoldings, takesMeetings, type SeatHolding } from "./seats";
+import { loadSeatHoldings, picksOwnMeetings, type SeatHolding } from "./seats";
 import type { BuildEntity } from "@/lib/actions/conference-entities";
 import { loadBursaryDesignatedSeatIds } from "./bursary-access";
 
@@ -102,8 +102,9 @@ export type TaskScope = {
  * The question is about the meetings, so the check type says who it is for. A
  * Wednesday-only pass is in no meeting (the NISPA rate, 2026-11, and every
  * other Wednesday or Thursday pass), so asking that person for choices invites
- * preferences the scheduler will never read. Stated here rather than as a scope
- * an admin has to remember to set on every such task.
+ * preferences the scheduler will never read. Nor is an exhibitor's staff: their
+ * company picks once for the suite (picksOwnMeetings). Stated here rather than
+ * as a scope an admin has to remember to set on every such task.
  */
 function asksForMeetingChoices(scope: TaskScope): boolean {
   return scope.check_type === "top_choices_declared";
@@ -145,12 +146,7 @@ export function personIdsInTaskScope(
   const inScope = new Set<string>();
   for (const seat of seats) {
     if (!seat.holderPersonId) continue;
-    if (
-      meetingsOnly &&
-      !(entitiesById.get(seat.entityId)?.kind === "registration" && takesMeetings(seat.entityId, entitiesById))
-    ) {
-      continue;
-    }
+    if (meetingsOnly && !picksOwnMeetings(seat.entityId, entitiesById)) continue;
     if (scope.scope_entity_id && seat.entityId !== scope.scope_entity_id) continue;
     if (scope.scope_entity_kind && entitiesById.get(seat.entityId)?.kind !== scope.scope_entity_kind) continue;
     if (scope.scope_designation === "bursary_delegate") {

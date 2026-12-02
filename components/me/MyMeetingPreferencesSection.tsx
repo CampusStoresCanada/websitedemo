@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getMyMeetingPreferences } from "@/lib/actions/conference-meeting-preferences";
 import MyTopChoicesEditor from "@/components/me/MyTopChoicesEditor";
 import MyBlackoutEditor from "@/components/me/MyBlackoutEditor";
-import { loadSeatHoldings, takesMeetings } from "@/lib/conference/seats";
+import { loadSeatHoldings, picksOwnMeetings } from "@/lib/conference/seats";
 
 /**
  * A delegate's own meeting preferences, on their own page — who they want to
@@ -28,8 +28,9 @@ import { loadSeatHoldings, takesMeetings } from "@/lib/conference/seats";
  *
  * ⛔ Registered is not enough: their pass has to be in the meetings. A
  * Wednesday-only attendee (the NISPA rate, 2026-11) is going and has no
- * meetings, so the same reasoning applies. `takesMeetings` is the scheduler's
- * own test, and the checklist task asks the same people (personIdsInTaskScope).
+ * meetings, so the same reasoning applies. Nor does an exhibitor's staff: the
+ * company picks for the suite. `picksOwnMeetings` is the one rule, and the
+ * checklist task asks the same people (personIdsInTaskScope).
  */
 export default async function MyMeetingPreferencesSection() {
   const auth = await requireAuthenticated();
@@ -49,10 +50,8 @@ export default async function MyMeetingPreferencesSection() {
   const conferenceId = person.conference_id;
 
   const { seats, entitiesById } = await loadSeatHoldings(db, { conferenceId, holderPersonId: person.id });
-  const inMeetings = seats.some(
-    (s) => s.entityKind === "registration" && takesMeetings(s.entityId, entitiesById)
-  );
-  if (!inMeetings) return null;
+  // An exhibitor's staff are in the meetings too, but their company picks.
+  if (!seats.some((s) => picksOwnMeetings(s.entityId, entitiesById))) return null;
 
   const result = await getMyMeetingPreferences(conferenceId);
   if (!result.success || !result.data) return null;

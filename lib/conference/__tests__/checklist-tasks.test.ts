@@ -184,6 +184,31 @@ describe("personIdsInTaskScope", async () => {
     expect(personIdsInTaskScope(held, graph, { check_type: "self_reported" })).toBeNull();
   });
 
+  /**
+   * Steve, 2026-12-02: an exhibitor's company picks who it wants to meet, once,
+   * for the suite. Its staff sit in the meetings but are never asked for their
+   * own picks. Board registrations are in the meetings and pick for themselves.
+   */
+  it("asks delegates and board members for their own picks, never an exhibitor's staff", () => {
+    const ref = (role: string, toEntityId: string) => ({ role, toEntityId, quantity: null });
+    const graph = new Map([
+      ["full", { id: "full", kind: "registration", name: "full", attributes: {}, refs: [ref("involved_in", "block")] }],
+      ["board", { id: "board", kind: "registration", name: "board", attributes: {}, refs: [ref("involved_in", "block")] }],
+      ["connected-staff", { id: "connected-staff", kind: "registration", name: "connected-staff", attributes: {},
+        refs: [ref("involved_in", "block"), ref("requires_ownership_of", "booth-600")] }],
+      ["block", { id: "block", kind: "meeting", name: "block", attributes: {}, refs: [] }],
+      ["booth-600", { id: "booth-600", kind: "booth", name: "booth-600", attributes: {}, refs: [] }],
+    ]) as unknown as Map<string, BuildEntity>;
+    const held = [
+      { seatId: "a", entityId: "full", holderPersonId: "delegate" },
+      { seatId: "b", entityId: "board", holderPersonId: "board-member" },
+      { seatId: "c", entityId: "connected-staff", holderPersonId: "exhibitor-staff" },
+    ];
+    expect(personIdsInTaskScope(held, graph, { check_type: "top_choices_declared" })).toEqual(
+      new Set(["delegate", "board-member"])
+    );
+  });
+
   it("scopes by kind, and ANDs a kind with a named thing", () => {
     expect(personIdsInTaskScope(seats, entities, { scope_entity_kind: "booth" })).toEqual(new Set(["vendor"]));
     expect(
