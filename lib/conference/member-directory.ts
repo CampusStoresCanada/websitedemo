@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseOrgCategories } from "@/lib/publication/categories";
-import type { DirectoryListing } from "./member-directory-filter";
+import { compareBooths, type DirectoryListing } from "./member-directory-filter";
 
 export type { DirectoryListing } from "./member-directory-filter";
 
@@ -35,13 +35,6 @@ export type MemberDirectory = {
   /** Every department actually represented, for the filter chips. */
   departments: string[];
 };
-
-/** "10" before "9" is wrong on a floor; compare numerically when both are numbers. */
-function compareBooths(a: string, b: string): number {
-  const na = Number(a), nb = Number(b);
-  if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
-  return a.localeCompare(b);
-}
 
 export async function loadMemberDirectory(conferenceId: string): Promise<MemberDirectory> {
   const db = createAdminClient();

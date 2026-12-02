@@ -52,3 +52,31 @@ export function filterListings(
     );
   });
 }
+
+/** "10" before "9" is wrong on a floor; compare numerically when both are numbers. */
+export function compareBooths(a: string, b: string): number {
+  const na = Number(a), nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
+export type ListingOrder = "az" | "za" | "booth";
+
+/**
+ * The three ways people ask for the list: A to Z, Z to A, and in booth order —
+ * the last being how someone walking the floor, or checking a printed plan,
+ * reads it. By booth, a company goes where its first booth is, and anyone
+ * without a booth of their own goes last.
+ */
+export function sortListings(listings: DirectoryListing[], order: ListingOrder): DirectoryListing[] {
+  const byName = (a: DirectoryListing, b: DirectoryListing) => a.name.localeCompare(b.name);
+  const out = [...listings];
+  if (order === "za") return out.sort((a, b) => byName(b, a));
+  if (order === "booth") {
+    return out.sort((a, b) => {
+      if (!a.booths[0] || !b.booths[0]) return a.booths[0] ? -1 : b.booths[0] ? 1 : byName(a, b);
+      return compareBooths(a.booths[0], b.booths[0]) || byName(a, b);
+    });
+  }
+  return out.sort(byName);
+}

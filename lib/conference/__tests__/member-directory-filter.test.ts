@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterListings, type DirectoryListing } from "../member-directory-filter";
+import { filterListings, sortListings, type DirectoryListing } from "../member-directory-filter";
 
 const listing = (over: Partial<DirectoryListing>): DirectoryListing => ({
   orgId: over.name ?? "id", name: "Acme", slug: "acme", logoUrl: null,
@@ -49,5 +49,31 @@ describe("directory filtering", () => {
   it("keeps a company with no booth reachable by name", () => {
     // Sponsors and partners without floor space still belong in the list.
     expect(filterListings(FLOOR, "roots", new Set()).map((l) => l.name)).toEqual(["Roots"]);
+  });
+});
+
+describe("directory order", () => {
+  const LIST: DirectoryListing[] = [
+    ...FLOOR,
+    listing({ name: "Ookami Promo", booths: ["200", "202"] }),
+    listing({ name: "Erin Mills Co", booths: ["E01"] }),
+  ];
+  const names = (order: "az" | "za" | "booth") => sortListings(LIST, order).map((l) => l.name);
+
+  it("reads A to Z and Z to A", () => {
+    expect(names("az")).toEqual(["Boxercraft", "Erin Mills Co", "Merangue", "Ookami Promo", "Roots", "Sock Rocket"]);
+    expect(names("za")).toEqual(["Sock Rocket", "Roots", "Ookami Promo", "Merangue", "Erin Mills Co", "Boxercraft"]);
+  });
+
+  it("reads in booth order by each company's first booth, 9 before 10, no booth last", () => {
+    // Sock Rocket 5, Merangue 105, Ookami 200, Boxercraft 305, then the
+    // lettered room, then Roots with no booth of its own.
+    expect(names("booth")).toEqual(["Sock Rocket", "Merangue", "Ookami Promo", "Boxercraft", "Erin Mills Co", "Roots"]);
+  });
+
+  it("leaves the list it was given alone", () => {
+    const before = LIST.map((l) => l.name);
+    sortListings(LIST, "za");
+    expect(LIST.map((l) => l.name)).toEqual(before);
   });
 });

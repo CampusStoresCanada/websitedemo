@@ -69,7 +69,7 @@ export default async function ConferenceMapPage({
           href={`/conference/${conference.year}/${conference.edition_code}/directory`}
           className="text-sm font-medium text-[#163D6D] hover:underline"
         >
-          Exhibitor list &rarr;
+          See list view &rarr;
         </Link>
       </div>
 

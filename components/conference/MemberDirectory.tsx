@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { filterListings, type DirectoryListing } from "@/lib/conference/member-directory-filter";
+import {
+  filterListings, sortListings, type DirectoryListing, type ListingOrder,
+} from "@/lib/conference/member-directory-filter";
 
 /**
  * Browsing the floor by what people sell.
@@ -26,10 +28,11 @@ export default function MemberDirectory({
 }) {
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [order, setOrder] = useState<ListingOrder>("az");
 
   const shown = useMemo(
-    () => filterListings(listings, query, picked),
-    [listings, query, picked]
+    () => sortListings(filterListings(listings, query, picked), order),
+    [listings, query, picked, order]
   );
 
   function toggle(dept: string) {
@@ -81,9 +84,24 @@ export default function MemberDirectory({
         </div>
       )}
 
-      <p className="text-sm text-gray-500">
-        {shown.length} of {listings.length} exhibitors
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-gray-500">
+          {shown.length} of {listings.length} exhibitors
+        </p>
+        <label className="flex items-center gap-2 text-sm text-gray-600">
+          Sort
+          <select
+            value={order}
+            onChange={(e) => setOrder(e.target.value as ListingOrder)}
+            // 16px, or iOS zooms the page when it opens.
+            className="rounded-md border border-gray-300 bg-white px-2 py-1 text-base"
+          >
+            <option value="az">A to Z</option>
+            <option value="za">Z to A</option>
+            <option value="booth">Booth number</option>
+          </select>
+        </label>
+      </div>
 
       {shown.length === 0 ? (
         <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">
