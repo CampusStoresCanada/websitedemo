@@ -177,7 +177,7 @@ export default function GreyBlur({
     } else {
       message = "Complete the annual benchmarking survey to access detailed financial comparisons";
       cta = "Learn More About the Survey";
-      link = "/benchmarking-survey";
+      link = "/benchmarking";
     }
   } else {
     const content = getGatedContent(gateState);
@@ -311,7 +311,7 @@ export function ProtectedSection({
     } else {
       message = "Complete the annual survey to unlock full benchmarking data";
       cta = "Learn More";
-      link = "/benchmarking-survey";
+      link = "/benchmarking";
     }
   } else {
     const content = getGatedContent(gateState);
