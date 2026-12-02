@@ -276,10 +276,12 @@ export async function loadPersonAgenda(
   // conference code already uses for exactly that gap.
   const { data: confDates } = (await db
     .from("conference_instances")
-    .select("start_date, registration_close_at, hotel_booking_cutoff, catering_cutoff, badge_preprint_at")
+    .select("start_date, registration_close_at, hotel_booking_cutoff, catering_cutoff, badge_preprint_at, year, edition_code")
     .eq("id", conferenceId)
     .maybeSingle()) as unknown as {
     data: {
+      year: number | null;
+      edition_code: string | null;
       start_date: string | null;
       registration_close_at: string | null;
       hotel_booking_cutoff: string | null;
@@ -335,7 +337,12 @@ export async function loadPersonAgenda(
      */
     const destination =
       task.source === "monitored" && !task.document
-        ? getPersonTaskDestination(task.checkType as never)
+        ? getPersonTaskDestination(
+            task.checkType as never,
+            confDates?.year && confDates.edition_code
+              ? { conferenceYear: confDates.year, conferenceEdition: confDates.edition_code, namesDocument: task.namesDocument === true }
+              : undefined
+          )
         : null;
     deadlines.push({
       key: `task:${task.taskId}`,

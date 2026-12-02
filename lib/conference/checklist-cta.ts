@@ -63,8 +63,25 @@ const PERSON_DESTINATIONS: Partial<Record<CheckType, { label: string; path: stri
  * hundred pixels below them. Same table, two renderings — never a second table.
  */
 export function getPersonTaskDestination(
-  checkType: CheckType
+  checkType: CheckType,
+  ctx?: {
+    conferenceYear: number;
+    conferenceEdition: string;
+    /** The task names ONE document (the CANCOLL consent), agreed in its own row. */
+    namesDocument: boolean;
+  }
 ): { label: string; path: string } | null {
+  /*
+    The conference agreements as a whole are accepted on the welcome page: the
+    one the registration email sends an attendee to and the hub's banner links
+    to. Not a second acceptance surface on /me. A task that names one document
+    is agreed in its own row instead, and must not be sent here.
+  */
+  if (checkType === "legal_document_accepted") {
+    return ctx && !ctx.namesDocument
+      ? { label: "Read and accept", path: `/conference/${ctx.conferenceYear}/${ctx.conferenceEdition}/welcome` }
+      : null;
+  }
   return PERSON_DESTINATIONS[checkType] ?? null;
 }
 

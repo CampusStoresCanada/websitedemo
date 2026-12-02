@@ -60,6 +60,8 @@ export type PersonalTask = {
    * buttons that do them is a table of contents written as prose.
    */
   checkType: string;
+  /** The task names one particular document (the CANCOLL consent), not the agreements as a whole. */
+  namesDocument?: boolean;
   /**
    * When this HARDENS — not when to start asking.
    *
@@ -388,7 +390,7 @@ export async function loadPersonalTasks(
           evidence: null, derived: true, deadline,
           source: "monitored", checkType: task.check_type, service: null,
           hardensBecause: task.hardens_because, askingNow: isAsking(task),
-          document,
+          document, namesDocument: Boolean(task.check_entity_id),
         };
       }
 

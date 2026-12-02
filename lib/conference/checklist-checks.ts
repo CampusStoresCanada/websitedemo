@@ -11,7 +11,7 @@
 
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { loadDirectoryCompleteness } from "@/lib/publication/completeness-loader";
-import { computeOrgLegalCompleteness } from "./legal-acceptance";
+import { computeOrgLegalCompleteness, personOwedAgreements } from "./legal-acceptance";
 import { declaredSeatsToFill } from "./seats";
 import type { CheckType, StaffCheckType } from "./checklist-check-types";
 import { formatDayMonth } from "@/lib/time/supabase-timestamp";
@@ -292,6 +292,12 @@ export const PERSON_CHECKS_BULK: Partial<
       conferenceId: string;
       /** The task's `check_entity_id`, for a check about one particular thing. */
       entityId?: string | null;
+      /**
+       * Only these contacts need an answer: one attendee looking at their own
+       * page. A check may ignore it and answer for everyone; the caller only
+       * ever asks `has`. It exists for checks that cost a read per person.
+       */
+      contactIds?: readonly string[];
     }) => Promise<Set<string>>
   >
 > = {
@@ -339,10 +345,15 @@ export const PERSON_CHECKS_BULK: Partial<
    *
    * Keyed on acceptance by the person's own login, mapped to their contact
    * through conference_people, the same row their checklist is loaded from.
-   * A task with no document named can be seen by nobody, so nobody passes it.
+   * A task with NO document named is the conference agreements as a whole:
+   * the code of conduct, the privacy release, whatever their tier and holdings
+   * require. Passed when they owe none, by personOwedAgreements, the one rule
+   * the check-in desk and the welcome page's gate already use, so the email
+   * cannot chase someone the desk would wave through. Steve, 2026-12-02: for a
+   * member store those are each attendee's own to accept, not the company's.
    */
-  async legal_document_accepted({ db, conferenceId, entityId }) {
-    if (!entityId) return new Set();
+  async legal_document_accepted({ db, conferenceId, entityId, contactIds }) {
+    if (!entityId) return contactsOwingNoAgreement(db, conferenceId, contactIds);
     const { data: version } = await db
       .from("conference_legal_versions")
       .select("id")
@@ -392,7 +403,48 @@ export async function evaluatePersonChecklistTaskCheck(
 ): Promise<boolean | null> {
   const check = PERSON_CHECKS_BULK[checkType];
   if (!check) return null;
-  return (await check({ db, conferenceId, entityId })).has(contactId);
+  return (await check({ db, conferenceId, entityId, contactIds: [contactId] })).has(contactId);
+}
+
+/**
+ * Contacts on this conference's roster who owe no agreement at all.
+ *
+ * One personOwedAgreements call per person, a few at a time: the rule is per
+ * person (their tier, what they hold, what they or the desk accepted), and
+ * re-deriving it in bulk would be a second copy of it. A contact with two
+ * seats passes only if neither owes anything.
+ */
+async function contactsOwingNoAgreement(
+  db: AdminClient,
+  conferenceId: string,
+  contactIds?: readonly string[]
+): Promise<Set<string>> {
+  const { data: rows } = await db
+    .from("conference_people")
+    .select("id, contact_id, canonical_person_id")
+    .eq("conference_id", conferenceId);
+  const wanted = contactIds ? new Set(contactIds) : null;
+  const people = (rows ?? [])
+    .map((r) => ({
+      personId: r.id as string,
+      // contact_id first, canonical_person_id has no FK. Same precedence as
+      // loadPersonalTasks, which is what the result is matched against.
+      contactId: ((r.contact_id as string | null) || (r.canonical_person_id as string | null)) ?? null,
+    }))
+    .filter((p): p is { personId: string; contactId: string } => Boolean(p.contactId) && (!wanted || wanted.has(p.contactId!)));
+
+  const clear = new Set<string>();
+  const owing = new Set<string>();
+  for (let i = 0; i < people.length; i += 8) {
+    await Promise.all(
+      people.slice(i, i + 8).map(async ({ personId, contactId }) => {
+        const owed = await personOwedAgreements(db, conferenceId, personId);
+        (owed.length > 0 ? owing : clear).add(contactId);
+      })
+    );
+  }
+  for (const contactId of owing) clear.delete(contactId);
+  return clear;
 }
 
 export async function evaluateChecklistTaskCheck(

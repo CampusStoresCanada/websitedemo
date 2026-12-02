@@ -24,7 +24,7 @@ const DAY = 86_400_000;
 const iso = (offsetDays: number) => new Date(Date.now() + offsetDays * DAY).toISOString();
 
 type Checklist = { id: string; name: string; deadline_at: string };
-type Task = { id: string; checklist_id: string; audience: string; check_type: string; name: string; description: string; deadline_at: string | null; hardens_because: string | null; subject_lines: string[] | null };
+type Task = { id: string; checklist_id: string; audience: string; check_type: string; check_entity_id?: string | null; name: string; description: string; deadline_at: string | null; hardens_because: string | null; subject_lines: string[] | null };
 type LogRow = { checkpoint_id: string; organization_id: string | null; person_id: string | null };
 
 const state = {
@@ -246,6 +246,22 @@ describe("an attendee's own reminder", () => {
     const [mail] = captured.campaigns.find((c) => c.name.includes("attendee"))!.recipients;
     expect(mail.variableOverrides.open_items_html).toContain("Task t-hotel");
     expect(mail.variableOverrides.open_items_html).not.toMatch(/Closed \d+ day/);
+  });
+
+  it("sends the conference agreements to the welcome page, and a single named document to their own page", async () => {
+    state.tasks.push(
+      { ...task("t-agree", "cl-hotel", "person", "legal_document_accepted"), check_entity_id: null },
+      { ...task("t-cancoll", "cl-hotel", "person", "legal_document_accepted"), check_entity_id: "policy-cancoll" }
+    );
+    state.outstanding["t-agree"] = ["person-sandy"];
+    state.outstanding["t-cancoll"] = ["person-sandy"];
+    await run();
+    const [mail] = captured.campaigns.find((c) => c.name.includes("attendee"))!.recipients;
+    const html = mail.variableOverrides.open_items_html;
+    const cardFor = (name: string) => html.slice(html.indexOf(name), html.indexOf("</div>", html.indexOf(name)));
+    expect(cardFor("Task t-agree")).toContain("/conference/2027/csc2027/welcome");
+    expect(cardFor("Task t-cancoll")).toContain("/me#conference_checklist");
+    expect(cardFor("Task t-cancoll")).not.toContain("/welcome");
   });
 
   it("logs one row per list that was due, each naming the person", async () => {

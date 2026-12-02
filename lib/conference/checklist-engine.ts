@@ -703,6 +703,7 @@ type ActiveTask = {
   checklist_id: string;
   audience: string;
   check_type: string;
+  check_entity_id: string | null;
   name: string;
   description: string;
   deadline_at: string | null;
@@ -714,7 +715,7 @@ async function loadActiveTasks(db: AdminClient, checklistIds: string[]): Promise
   if (checklistIds.length === 0) return [];
   const { data, error } = await db
     .from("conference_checklist_tasks")
-    .select("id, checklist_id, audience, check_type, name, description, deadline_at, hardens_because, subject_lines")
+    .select("id, checklist_id, audience, check_type, check_entity_id, name, description, deadline_at, hardens_because, subject_lines")
     .eq("active", true)
     .in("checklist_id", checklistIds);
   if (error) throw new Error(`Failed to load checklist tasks: ${error.message}`);
@@ -1316,8 +1317,13 @@ async function remindPeople(
     const sections = [...byList.entries()]
       .map(([checklistId, listTasks]) => {
         const checklist = checklistById.get(checklistId)!;
+        const listConference = Array.isArray(checklist.conference) ? checklist.conference[0] : checklist.conference;
         const items = listTasks.map((task) => {
-          const destination = getPersonTaskDestination(task.check_type as CheckType);
+          const destination = getPersonTaskDestination(task.check_type as CheckType, {
+            conferenceYear: listConference?.year ?? new Date().getFullYear(),
+            conferenceEdition: listConference?.edition_code ?? "",
+            namesDocument: Boolean(task.check_entity_id),
+          });
           return {
             name: task.name,
             description: task.description,
