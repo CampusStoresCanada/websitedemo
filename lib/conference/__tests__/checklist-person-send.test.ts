@@ -115,6 +115,15 @@ vi.mock("@/lib/comms/send", () => ({
   executeCampaignSend: () => Promise.resolve({ success: true }),
 }));
 
+// The Registrations page's badges: staff by organization (CSC) or by a Staff Registration.
+vi.mock("../registration-list", () => ({
+  loadRegistrationList: async () =>
+    state.people.map((p) => ({
+      holderPersonId: p.id,
+      badge: (p.organization as { type?: string } | null)?.type === "Staff" || p.staffRegistration ? "staff" : "delegate",
+    })),
+}));
+
 vi.mock("@/lib/supabase/user-lookup", () => ({
   lookupUserEmailsByIds: async (_db: unknown, ids: string[]) =>
     Object.fromEntries(ids.map((id) => [id, `${id}@login.test`])),
@@ -291,6 +300,13 @@ describe("an attendee's own reminder", () => {
   it("skips CSC's own staff, test schools, and seats nobody has activated", async () => {
     state.people = [
       { ...sandy, organization: { name: "Campus Stores Canada", type: "Staff", is_test: false } },
+    ];
+    await run();
+    expect(captured.campaigns).toHaveLength(0);
+
+    // CANCOLL's staff member: a Staff Registration from a partner organization.
+    state.people = [
+      { ...sandy, staffRegistration: true, organization: { name: "CANCOLL", type: "Vendor Partner", is_test: false } },
     ];
     await run();
     expect(captured.campaigns).toHaveLength(0);

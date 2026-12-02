@@ -1,5 +1,5 @@
 import { selectInChunks } from "@/lib/supabase/select-in-chunks";
-import { declinedSeatIds, loadSeatHoldings, loadUsageIntents } from "@/lib/conference/seats";
+import { declinedSeatIds, isStaffRegistration, loadSeatHoldings, loadUsageIntents } from "@/lib/conference/seats";
 import { loadActiveBadgeTemplate } from "@/lib/conference/badges/document";
 import { resolveBadgeVariant } from "@/lib/conference/badges/template";
 import { exhibitorRegistrationIds } from "@/lib/conference/badges/print-stock";
@@ -16,8 +16,9 @@ import type { RegistrationListSeat } from "@/lib/conference/registration-list-vi
  *     exhibitor badge when its design looks like the one a booth's own
  *     registrations print on (exhibitorRegistrationIds), so a type moved to the
  *     exhibitor design in the badge designer changes colour here by itself;
- *   - CSC's own staff are told apart by their organization's type, as
- *     resolveConferenceTier does it.
+ *   - staff are a Staff Registration (isStaffRegistration, read off the
+ *     type), whoever's organization holds it, and anyone from CSC's own
+ *     organization, as resolveConferenceTier does it.
  *
  * Left out: test organizations, and empty seats an organization has said it
  * will not fill (declinedSeatIds). Those are still paid for and nameable at
@@ -82,7 +83,11 @@ export async function loadRegistrationList(db: ListDb, conferenceId: string): Pr
         organizationId: seat.organizationId,
         organizationName: org?.name ?? "Unknown organization",
         badge:
-          org?.type === "Staff" ? "staff" : exhibitorLooks.has(lookOf(seat.entityId)) ? "exhibitor" : "delegate",
+          org?.type === "Staff" || isStaffRegistration(seat.entityId, entitiesById)
+            ? "staff"
+            : exhibitorLooks.has(lookOf(seat.entityId))
+              ? "exhibitor"
+              : "delegate",
         registrationName: seat.entityName,
         holderPersonId: seat.holderPersonId,
         holderName: seat.holderName,

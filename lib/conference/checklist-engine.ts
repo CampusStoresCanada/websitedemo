@@ -9,6 +9,7 @@ import { formatDayMonth } from "@/lib/time/supabase-timestamp";
 import { checklistEmailSuppressed, deriveCheckpointOffsets } from "./checklist-cadence";
 import { loadPersonTaskStatus } from "./checklist-status";
 import { lookupUserEmailsByIds } from "@/lib/supabase/user-lookup";
+import { loadRegistrationList } from "./registration-list";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -1257,6 +1258,24 @@ async function remindPeople(
     return;
   }
   const personById = new Map((peopleRows ?? []).map((row) => [row.id as string, row]));
+
+  /*
+    Staff are running the conference, not being chased through it: CSC's own,
+    and anyone on a Staff Registration from another organization (CANCOLL's).
+    The Registrations page's badge is the one answer to who that is. If it
+    cannot be read, nobody is written to rather than risk writing to staff.
+  */
+  const staffPersonIds = new Set<string>();
+  try {
+    for (const conferenceId of conferenceIds) {
+      for (const seat of await loadRegistrationList(db as never, conferenceId)) {
+        if (seat.badge === "staff" && seat.holderPersonId) staffPersonIds.add(seat.holderPersonId);
+      }
+    }
+  } catch (err) {
+    result.errors.push(`Attendee reminders: could not tell staff apart, sent nothing: ${err instanceof Error ? err.message : "Unknown error"}`);
+    return;
+  }
   const dueIds = [...dueByPerson.keys()];
   const userIds = dueIds.map((id) => personById.get(id)?.user_id as string | null).filter((id): id is string => Boolean(id));
   const contactIds = dueIds
@@ -1297,9 +1316,8 @@ async function remindPeople(
     const org = (Array.isArray(row.organization) ? row.organization[0] : row.organization) as
       | { name: string | null; type: string | null; is_test: boolean | null }
       | null;
-    // Test schools never get real mail, and CSC's own staff are running the
-    // conference, not being chased through it.
-    if (org?.is_test || org?.type === "Staff") continue;
+    // Test schools never get real mail; staff are not attendees to chase.
+    if (org?.is_test || staffPersonIds.has(personId)) continue;
     // The link is their own signed-in page: no login, or a seat still waiting
     // on its holder to activate, has no page to send them to yet.
     if (!row.user_id || row.assignment_status !== "assigned") continue;

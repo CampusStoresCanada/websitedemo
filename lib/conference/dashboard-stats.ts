@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseUTC } from "@/lib/utils";
 import { ORG_TYPE } from "@/lib/constants/org-types";
+import { loadRegistrationList } from "@/lib/conference/registration-list";
 
 /**
  * Glanceable conference sales stats for the admin console widget.
@@ -120,7 +121,7 @@ export async function getConferenceDashboardStats(): Promise<ConferenceDashboard
 
   const conferenceId = conference.id;
 
-  const [ordersRes, boothPaymentsRes, regPaymentsRes, registrationsRes, balancesRes] = await Promise.all([
+  const [ordersRes, boothPaymentsRes, regPaymentsRes, registrationsRes, balancesRes, registrationList] = await Promise.all([
     db
       .from("conference_orders")
       .select("id, organization_id, status, created_at, paid_at, refund_amount_cents, refunded_at")
@@ -145,7 +146,7 @@ export async function getConferenceDashboardStats(): Promise<ConferenceDashboard
 
     db
       .from("conference_people")
-      .select("organization_id, person_kind, assignment_status, created_at")
+      .select("id, organization_id, person_kind, assignment_status, created_at")
       .eq("conference_id", conferenceId),
 
     // Booths are counted from holdings, never from order lines — see the
@@ -154,6 +155,14 @@ export async function getConferenceDashboardStats(): Promise<ConferenceDashboard
       .from("entity_balances")
       .select("entity_id, created_at")
       .eq("conference_id", conferenceId),
+
+    // Who is a delegate is the Registrations page's answer, not a label here.
+    // Caught so one failed read cannot blank the whole admin home, and logged
+    // so a delegate count of 0 is never a silent one.
+    loadRegistrationList(db as never, conferenceId).catch((error) => {
+      console.error("[dashboard-stats] registration list failed; delegates not counted:", error);
+      return null;
+    }),
   ]);
 
   const orders = ordersRes.data ?? [];
@@ -317,11 +326,26 @@ export async function getConferenceDashboardStats(): Promise<ConferenceDashboard
   //
   // Nothing else in this file or the widget needs to change.
 
+  /*
+    ⛔ A DELEGATE IS WHO THE REGISTRATIONS PAGE SAYS IS ONE.
+
+    This counted `person_kind === "delegate"`, a label the Big Ideas Day
+    partner registrations also carry, and it never skipped test schools: 77
+    against the Registrations page's 70 and a real 69 (Steve, 2026-12-02).
+    The page reads the badge each registration prints and leaves test schools
+    out, so the widget now counts the people that list badges as delegates.
+    The day is still when that person was put on the conference.
+  */
+  const delegatePersonIds = new Set(
+    (registrationList ?? [])
+      .filter((seat) => seat.badge === "delegate" && seat.holderPersonId)
+      .map((seat) => seat.holderPersonId as string)
+  );
   for (const registration of registrations) {
     if (UNCOUNTED_ASSIGNMENT_STATUSES.has(registration.assignment_status)) continue;
     const day = dayOf(registration.created_at);
     activityDays.push(day);
-    if (registration.person_kind === "delegate") addTo(delegatesByDay, day, 1);
+    if (delegatePersonIds.has(registration.id)) addTo(delegatesByDay, day, 1);
     noteOrg(registration.organization_id, day);
   }
 

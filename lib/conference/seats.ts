@@ -2,6 +2,7 @@ import { ENTITY_SELECT, buildEntityGraph } from "@/lib/conference/entity-rows";
 import { resolveAccess } from "@/lib/conference/entity-commerce";
 import { grantTypesForKinds } from "@/lib/conference/entity-obligations";
 import { offerRequiresOwnershipOfEntityIds } from "@/lib/conference/ownership-gate";
+import { eligibleTiers } from "@/lib/conference/entity-pricing";
 import type { BuildEntity } from "@/lib/actions/conference-entities";
 
 /**
@@ -462,6 +463,23 @@ export function isExhibitingRegistration(entityId: string, entitiesById: Map<str
   const entity = entitiesById.get(entityId);
   if (!entity || entity.kind !== "registration") return false;
   return offerRequiresOwnershipOfEntityIds(entity.refs).some((id) => entitiesById.get(id)?.kind === "booth");
+}
+
+/**
+ * A registration type for staff: its `who` names the Staff audience and nothing
+ * else. Staff Registration is; Full Conference and Board are for Members.
+ *
+ * ⛔ Read off the TYPE, never the holder's organization. Organization type
+ * "Staff" is only CSC's own; CANCOLL's staff member holds a Staff Registration
+ * from an organization typed Vendor Partner, and the org-type test filed her
+ * under Delegates on the Registrations page (Steve, 2026-12-02). The badge
+ * she prints is chosen by the type, so this is the test that agrees with it.
+ */
+export function isStaffRegistration(entityId: string, entitiesById: Map<string, BuildEntity>): boolean {
+  const entity = entitiesById.get(entityId);
+  if (!entity || entity.kind !== "registration") return false;
+  const tiers = eligibleTiers(entity, entitiesById);
+  return tiers.length > 0 && tiers.every((tier) => tier === "staff");
 }
 
 /**
