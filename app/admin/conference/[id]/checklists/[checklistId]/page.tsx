@@ -46,7 +46,7 @@ export default async function ChecklistDetailPage({
         .order("name"),
       db
         .from("conference_checklist_reminder_log")
-        .select("id, sent_at, organization:organizations(name), checkpoint:conference_checklist_checkpoints(days_before_deadline)")
+        .select("id, sent_at, organization:organizations(name), person:conference_people(display_name), checkpoint:conference_checklist_checkpoints(days_before_deadline)")
         .eq("checklist_id", checklistId)
         .order("sent_at", { ascending: false })
         .limit(30),

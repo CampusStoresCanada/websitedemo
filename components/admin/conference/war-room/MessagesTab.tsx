@@ -79,6 +79,15 @@ export function MessagesView({
   }, [conferenceId, canSend]);
 
   const due = reminders?.preview ?? [];
+  // An attendee's own reminder carries personId; the rest go to company admins.
+  const dueOrgs = due.filter((row) => !row.personId).length;
+  const duePeople = due.length - dueOrgs;
+  const dueWords = [
+    dueOrgs > 0 ? plural(dueOrgs, "organization") : null,
+    duePeople > 0 ? plural(duePeople, "attendee") : null,
+  ]
+    .filter(Boolean)
+    .join(" and ");
   const reminderState = !canSend
     ? `Only a super admin can check or send reminders${
         messages.lastReminder ? ` (last sent ${whenMountain(messages.lastReminder)})` : ""
@@ -87,7 +96,7 @@ export function MessagesView({
     ? reminderError
     : !reminders
       ? "Working out who is due a reminder (about half a minute)…"
-      : `${due.length === 0 ? "Nobody is due a reminder today" : `${plural(due.length, "organization")} due a reminder`}${
+      : `${due.length === 0 ? "Nobody is due a reminder today" : `${dueWords} due a reminder`}${
           messages.lastReminder ? ` (last sent ${whenMountain(messages.lastReminder)})` : ""
         }.${remindersSent ? ` ${remindersSent}` : ""}`;
 
@@ -108,8 +117,17 @@ export function MessagesView({
                     content: (
                       <ul className="divide-y divide-gray-100 text-sm">
                         {due.map((org) => (
-                          <li key={org.organizationId} className="py-2">
-                            <p className="font-medium text-gray-900">{org.organization}</p>
+                          <li key={org.personId ?? org.organizationId} className="py-2">
+                            <p className="font-medium text-gray-900">
+                              {org.person ? (
+                                <>
+                                  {org.person}
+                                  {org.organization ? <span className="font-normal text-gray-500">, {org.organization}</span> : null}
+                                </>
+                              ) : (
+                                org.organization
+                              )}
+                            </p>
                             <p className="text-xs text-gray-500">{org.recipients.join(", ")}</p>
                             <p className="mt-0.5 text-xs text-gray-700">{org.items.join(" · ")}</p>
                           </li>
@@ -123,14 +141,18 @@ export function MessagesView({
               due.length > 0
                 ? {
                     label: "Send now",
-                    consequence: `Emails the admins of ${plural(due.length, "organization")} what they still owe for this conference. Anyone already reminded at this point is skipped.`,
+                    consequence: `Emails ${[
+                      dueOrgs > 0 ? `the admins of ${plural(dueOrgs, "organization")} what their company still owes` : null,
+                      duePeople > 0 ? `${plural(duePeople, "attendee")} what they still owe themselves` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", and ")} for this conference. Anyone already reminded at this point is skipped.`,
                     onConfirm: async () => {
                       const res = await runConferenceRemindersNow(conferenceId);
                       if (!res.success) return res;
+                      const sentTo = `${plural(res.data.orgsReminded, "organization")} and ${plural(res.data.peopleReminded, "attendee")}`;
                       setRemindersSent(
-                        res.data.errors.length > 0
-                          ? `Sent to ${plural(res.data.orgsReminded, "organization")}; ${res.data.errors[0]}`
-                          : `Sent to ${plural(res.data.orgsReminded, "organization")}.`
+                        res.data.errors.length > 0 ? `Sent to ${sentTo}; ${res.data.errors[0]}` : `Sent to ${sentTo}.`
                       );
                       await checkReminders();
                       router.refresh();

@@ -4306,21 +4306,24 @@ export type Database = {
           checklist_id: string
           checkpoint_id: string
           id: string
-          organization_id: string
+          organization_id: string | null
+          person_id: string | null
           sent_at: string
         }
         Insert: {
           checklist_id: string
           checkpoint_id: string
           id?: string
-          organization_id: string
+          organization_id?: string | null
+          person_id?: string | null
           sent_at?: string
         }
         Update: {
           checklist_id?: string
           checkpoint_id?: string
           id?: string
-          organization_id?: string
+          organization_id?: string | null
+          person_id?: string | null
           sent_at?: string
         }
         Relationships: [
@@ -4350,6 +4353,13 @@ export type Database = {
             columns: ["organization_id"]
             isOneToOne: false
             referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conference_checklist_reminder_log_person_id_fkey"
+            columns: ["person_id"]
+            isOneToOne: false
+            referencedRelation: "conference_people"
             referencedColumns: ["id"]
           },
         ]

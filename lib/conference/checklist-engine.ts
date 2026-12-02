@@ -3,10 +3,12 @@ import { resolveAudience } from "@/lib/comms/audience";
 import { createCampaign, executeCampaignSend } from "@/lib/comms/send";
 import type { AudienceDefinition } from "@/lib/comms/types";
 import { CHECK_TYPES, type CheckType } from "./checklist-check-types";
-import { getTaskCta } from "./checklist-cta";
+import { getPersonTaskDestination, getTaskCta } from "./checklist-cta";
 import { CHECKS, evaluateChecklistTaskCheck } from "./checklist-checks";
 import { formatDayMonth } from "@/lib/time/supabase-timestamp";
 import { checklistEmailSuppressed, deriveCheckpointOffsets } from "./checklist-cadence";
+import { loadPersonTaskStatus } from "./checklist-status";
+import { lookupUserEmailsByIds } from "@/lib/supabase/user-lookup";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -45,11 +47,16 @@ function renderFraming(checklist: {
   publication_id?: string | null;
   deadline_at: string;
   publicationTitle?: string | null;
-}, conferenceYear: number): { intro_line: string; consent_note: string } {
+}, conferenceYear: number,
+/**
+ * Who the sentence is about. The template bolds the company's name in front of
+ * it; an attendee's own list has no company in front, so it names its reader.
+ */
+subject: "org" | "person" = "org"): { intro_line: string; consent_note: string } {
   if (!checklist.publication_id) {
     return {
       intro_line:
-        `still has a few things to finish for the <strong>${conferenceYear} CSC Conference</strong>:`,
+        `${subject === "person" ? "You have" : "still has"} a few things to finish for the <strong>${conferenceYear} CSC Conference</strong>:`,
       consent_note: "",
     };
   }
@@ -109,7 +116,16 @@ function renderOpenItemsHtml(
     selfReported: boolean;
     hardensBecause: string | null;
     cta: { label: string; url: string };
-  }[]
+  }[],
+  /**
+   * What a card says once its date has passed. A company is told "Closed":
+   * the Box shipment and supplier rates really do stop. An attendee is told
+   * nothing: their item is still open on their own page and still accepted,
+   * and a member-facing date stops being named once it passes rather than
+   * being announced as shut (Steve, 2026-11-04: "we're trying to get people
+   * to their positions... not cut them off").
+   */
+  pastDate: "closed" | "unstated" = "closed"
 ): string {
   const today = new Date();
   return items
@@ -118,7 +134,7 @@ function renderOpenItemsHtml(
         ? Math.ceil((new Date(item.deadline).getTime() - today.getTime()) / 86_400_000)
         : null;
       const when =
-        days === null
+        days === null || (days < 0 && pastDate === "unstated")
           ? ""
           : days < 0
             ? `<span style="color:#b91c1c;font-weight:600">Closed ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ago</span>`
@@ -483,14 +499,27 @@ async function ensureDerivedCheckpoints(
 /** A checkpoint a dry run would have created: never logged, so never sent. */
 const UNSAVED_CHECKPOINT = "unsaved:";
 
-async function findDueOrgs(
+type DueCheckpoint = { id: string; days_before_deadline: number };
+
+/**
+ * The ONE checkpoint that may open the door today for this checklist: the most
+ * recent one whose date has passed. Null when none has.
+ *
+ * ⛔ NOT "the most recent UNLOGGED one". That rule walked backwards: once the
+ * latest checkpoint was logged, the next run found the one before it unlogged
+ * and wrote again, and the run after that the one before THAT. A list whose
+ * deadline had passed, or an org that came into scope late, got one email a
+ * day until every old checkpoint was used up. Seen 2026-12-02: the CANCOLL
+ * list (closed 30 November) fired its 3, 7, 10, 14, 31 and 45 day marks on
+ * one morning across different schools, each the first step of that walk.
+ * An older checkpoint that was never sent is superseded by a newer one, not
+ * owed.
+ */
+async function latestDueCheckpoint(
   db: AdminClient,
-  checklist: {
-    id: string; conference_id: string; scope_entity_id: string | null;
-    scope_entity_kind?: string | null; deadline_at: string; publication_id?: string | null;
-  },
+  checklist: { id: string; deadline_at: string },
   dryRun = false
-): Promise<DueOrg[]> {
+): Promise<DueCheckpoint | null> {
   // Derived, not typed in. See lib/conference/checklist-cadence.ts. A dry run
   // writes nothing, so the offsets it would add stand in unsaved.
   const unsaved = await ensureDerivedCheckpoints(db, checklist, !dryRun);
@@ -498,45 +527,65 @@ async function findDueOrgs(
   const { data: saved } = await db
     .from("conference_checklist_checkpoints")
     .select("id, days_before_deadline")
-    .eq("checklist_id", checklist.id)
-    .order("days_before_deadline", { ascending: true }); // most-overdue-first
-  const checkpoints = [
-    ...(saved ?? []),
-    ...unsaved.map((d) => ({ id: `${UNSAVED_CHECKPOINT}${d}`, days_before_deadline: d })),
-  ].sort((a, b) => a.days_before_deadline - b.days_before_deadline);
-  if (checkpoints.length === 0) return [];
-
+    .eq("checklist_id", checklist.id);
   const deadline = new Date(checklist.deadline_at).getTime();
   const now = Date.now();
-  const dueCheckpoints = checkpoints.filter(
-    (cp) => deadline - cp.days_before_deadline * 24 * 60 * 60 * 1000 <= now
-  );
-  if (dueCheckpoints.length === 0) return [];
+  const due = [
+    ...((saved ?? []) as DueCheckpoint[]),
+    ...unsaved.map((d) => ({ id: `${UNSAVED_CHECKPOINT}${d}`, days_before_deadline: d })),
+  ]
+    .filter((cp) => deadline - cp.days_before_deadline * 24 * 60 * 60 * 1000 <= now)
+    // Fewest days before the deadline = the latest date = the most recent mark.
+    .sort((a, b) => a.days_before_deadline - b.days_before_deadline);
+  return due[0] ?? null;
+}
 
+/**
+ * Who has already been written to at this checkpoint, at one grain. A dry
+ * run's unsaved checkpoint has never been logged against anyone.
+ */
+async function loggedAt(
+  db: AdminClient,
+  checkpoint: DueCheckpoint,
+  grain: "org" | "person"
+): Promise<Set<string>> {
+  if (checkpoint.id.startsWith(UNSAVED_CHECKPOINT)) return new Set();
+  const query = db
+    .from("conference_checklist_reminder_log")
+    .select("organization_id, person_id")
+    .eq("checkpoint_id", checkpoint.id);
+  // ⛔ The grains never answer for each other: an attendee's row must not
+  // read as their school having been reminded, or the other way round.
+  const { data } = await (grain === "org" ? query.is("person_id", null) : query.not("person_id", "is", null));
+  return new Set(
+    (data ?? [])
+      .map((r) => (grain === "org" ? r.organization_id : r.person_id))
+      .filter((id): id is string => Boolean(id))
+  );
+}
+
+async function findDueOrgs(
+  db: AdminClient,
+  checklist: {
+    id: string; conference_id: string; scope_entity_id: string | null;
+    scope_entity_kind?: string | null; deadline_at: string; publication_id?: string | null;
+  },
+  checkpoint: DueCheckpoint | null
+): Promise<DueOrg[]> {
+  if (!checkpoint) return [];
   const orgIds = await resolveScopedOrgs(db, checklist);
   if (orgIds.length === 0) return [];
-
-  const { data: alreadyLogged } = await db
-    .from("conference_checklist_reminder_log")
-    .select("checkpoint_id, organization_id")
-    .in(
-      "checkpoint_id",
-      dueCheckpoints.map((cp) => cp.id).filter((id) => !id.startsWith(UNSAVED_CHECKPOINT))
-    );
-  const loggedSet = new Set((alreadyLogged ?? []).map((r) => `${r.checkpoint_id}:${r.organization_id}`));
-
-  const due: DueOrg[] = [];
-  for (const orgId of orgIds) {
-    // dueCheckpoints is sorted most-overdue-first; take the first unlogged one.
-    const checkpoint = dueCheckpoints.find((cp) => !loggedSet.has(`${cp.id}:${orgId}`));
-    if (checkpoint) due.push({ organizationId: orgId, checkpointId: checkpoint.id });
-  }
-  return due;
+  const logged = await loggedAt(db, checkpoint, "org");
+  return orgIds
+    .filter((orgId) => !logged.has(orgId))
+    .map((organizationId) => ({ organizationId, checkpointId: checkpoint.id }));
 }
 
 export interface ChecklistRunResult {
   checklistsProcessed: number;
   orgsReminded: number;
+  /** Attendees written to about their own items (a person can also be an org admin). */
+  peopleReminded: number;
   errors: string[];
   /**
    * Who WOULD be written to, and about what. Present on a dry run only.
@@ -545,8 +594,18 @@ export interface ChecklistRunResult {
    * deriving the cadence means a checklist that has been silent for months can
    * start sending on the next tick. A run that cannot be inspected before it
    * goes is a run nobody can be accountable for.
+   *
+   * An attendee's own reminder carries `personId`; without it the row is a
+   * company's, sent to its admins.
    */
-  preview?: Array<{ organizationId: string; organization: string; recipients: string[]; items: string[] }>;
+  preview?: Array<{
+    organizationId: string;
+    organization: string;
+    recipients: string[];
+    items: string[];
+    personId?: string;
+    person?: string;
+  }>;
 }
 
 /**
@@ -628,6 +687,43 @@ function pickSubjectLine(pending: {
   return lines[pending.remindersSoFar % lines.length];
 }
 
+function loadActiveChecklists(db: AdminClient, conferenceId?: string) {
+  let query = db
+    .from("conference_checklists")
+    .select("id, conference_id, name, deadline_at, scope_entity_id, scope_entity_kind, publication_id, publication:publications(title), conference:conference_instances(year, edition_code)")
+    .eq("active", true);
+  if (conferenceId) query = query.eq("conference_id", conferenceId);
+  return query;
+}
+type ChecklistRow = NonNullable<Awaited<ReturnType<typeof loadActiveChecklists>>["data"]>[number];
+
+/** An active task on a list being run: who it asks, and what its card needs. */
+type ActiveTask = {
+  id: string;
+  checklist_id: string;
+  audience: string;
+  check_type: string;
+  name: string;
+  description: string;
+  deadline_at: string | null;
+  hardens_because: string | null;
+  subject_lines: string[] | null;
+};
+
+async function loadActiveTasks(db: AdminClient, checklistIds: string[]): Promise<ActiveTask[]> {
+  if (checklistIds.length === 0) return [];
+  const { data, error } = await db
+    .from("conference_checklist_tasks")
+    .select("id, checklist_id, audience, check_type, name, description, deadline_at, hardens_because, subject_lines")
+    .eq("active", true)
+    .in("checklist_id", checklistIds);
+  if (error) throw new Error(`Failed to load checklist tasks: ${error.message}`);
+  return (data ?? []) as unknown as ActiveTask[];
+}
+
+type Asks = (checklistId: string, audience: "org" | "person") => boolean;
+type Doors = Map<string, PromiseSettledResult<DueCheckpoint | null>>;
+
 export async function runChecklistReminders(
   options: {
     dryRun?: boolean;
@@ -641,33 +737,73 @@ export async function runChecklistReminders(
 ): Promise<ChecklistRunResult> {
   const dryRun = options.dryRun === true;
   const db = createAdminClient();
-  const result: ChecklistRunResult = { checklistsProcessed: 0, orgsReminded: 0, errors: [] };
+  const result: ChecklistRunResult = { checklistsProcessed: 0, orgsReminded: 0, peopleReminded: 0, errors: [] };
   if (dryRun) result.preview = [];
 
-  let checklistQuery = db
-    .from("conference_checklists")
-    .select("id, conference_id, name, deadline_at, scope_entity_id, scope_entity_kind, publication_id, publication:publications(title), conference:conference_instances(year, edition_code)")
-    .eq("active", true);
-  if (options.conferenceId) checklistQuery = checklistQuery.eq("conference_id", options.conferenceId);
-  const { data: checklists, error: checklistsError } = await checklistQuery;
+  const { data: checklists, error: checklistsError } = await loadActiveChecklists(db, options.conferenceId);
   if (checklistsError) {
     result.errors.push(`Failed to load checklists: ${checklistsError.message}`);
     return result;
   }
+  const lists = checklists ?? [];
+  let tasks: ActiveTask[];
+  try {
+    tasks = await loadActiveTasks(db, lists.map((checklist) => checklist.id));
+  } catch (err) {
+    result.errors.push(err instanceof Error ? err.message : "Failed to load checklist tasks");
+    return result;
+  }
 
-  /**
-   * One email per organisation, not one per checklist.
-   *
-   * The old shape sent a separate digest for every checklist that happened to
-   * be due, so a partner admin with three armed checklists received three
-   * messages — each titled "a few things still need your attention", each
-   * showing a slice of their list, each framed differently. From the
-   * recipient's side that reads as three unrelated nags about the same
-   * conference.
-   *
-   * The action centres already merge across checklists (`loadOrgTasks` /
-   * `loadPersonalTasks`); this makes the mail agree with them.
-   */
+  /*
+    ⛔ A LIST WRITES ONLY TO THE PEOPLE IT HAS SOMETHING FOR.
+
+    Every active list's checkpoint used to open the door to every company in
+    its scope, whatever the list held. "Badge package", which is CSC's own
+    print job, emailed 92 companies on 27 November; the hotel and CANCOLL
+    lists, which ask attendees, wrote to their company admins instead. Craig
+    Bauer (University of Manitoba, not attending) was written to four times in
+    nine days by lists that had nothing for him.
+
+    Now a list's checkpoint wakes company admins only when it has a company
+    task, and attendees only when it has a personal one. A list of staff tasks
+    wakes nobody.
+  */
+  const audiences = new Map<string, Set<string>>();
+  for (const task of tasks) {
+    (audiences.get(task.checklist_id) ?? audiences.set(task.checklist_id, new Set()).get(task.checklist_id)!).add(task.audience);
+  }
+  const asks: Asks = (checklistId, audience) => audiences.get(checklistId)?.has(audience) ?? false;
+
+  // Each list's door, worked out once and shared by both grains: independent reads.
+  const doorSettled = await Promise.allSettled(lists.map((checklist) => latestDueCheckpoint(db, checklist, dryRun)));
+  const doors: Doors = new Map(lists.map((checklist, i) => [checklist.id, doorSettled[i]] as const));
+
+  await remindOrgs(db, lists, doors, asks, result, dryRun);
+  await remindPeople(db, lists, tasks, doors, asks, result, dryRun);
+  return result;
+}
+
+/**
+ * One email per organisation, not one per checklist.
+ *
+ * The old shape sent a separate digest for every checklist that happened to
+ * be due, so a partner admin with three armed checklists received three
+ * messages — each titled "a few things still need your attention", each
+ * showing a slice of their list, each framed differently. From the
+ * recipient's side that reads as three unrelated nags about the same
+ * conference.
+ *
+ * The action centres already merge across checklists (`loadOrgTasks` /
+ * `loadPersonalTasks`); this makes the mail agree with them.
+ */
+async function remindOrgs(
+  db: AdminClient,
+  checklists: ChecklistRow[],
+  doors: Doors,
+  asks: Asks,
+  result: ChecklistRunResult,
+  dryRun: boolean
+): Promise<void> {
   type Pending = {
     conferenceId: string;
     conferenceYear: number;
@@ -693,8 +829,14 @@ export async function runChecklistReminders(
 
   // Who is due, for every checklist at once: independent reads. The loop
   // below still applies them in order.
-  const settled = await Promise.allSettled((checklists ?? []).map((checklist) => findDueOrgs(db, checklist, dryRun)));
-  const dueByChecklist = new Map((checklists ?? []).map((checklist, i) => [checklist.id, settled[i]] as const));
+  const settled = await Promise.allSettled(
+    checklists.map((checklist) => {
+      const door = doors.get(checklist.id)!;
+      if (door.status === "rejected") return Promise.reject(door.reason);
+      return asks(checklist.id, "org") ? findDueOrgs(db, checklist, door.value) : Promise.resolve([] as DueOrg[]);
+    })
+  );
+  const dueByChecklist = new Map(checklists.map((checklist, i) => [checklist.id, settled[i]] as const));
 
   for (const checklist of checklists ?? []) {
     try {
@@ -771,7 +913,7 @@ export async function runChecklistReminders(
     }
   }
 
-  if (pendingByOrg.size === 0) return result;
+  if (pendingByOrg.size === 0) return;
 
   /*
     ⛔ THE REMINDER IS THE WHOLE CHECKLIST, NOT THE BIT THAT FIRED TODAY.
@@ -883,7 +1025,9 @@ export async function runChecklistReminders(
     const { count: priorReminders } = await db
       .from("conference_checklist_reminder_log")
       .select("id", { count: "exact", head: true })
-      .eq("organization_id", organizationId);
+      .eq("organization_id", organizationId)
+      // An attendee's own reminders are theirs, not their company's.
+      .is("person_id", null);
     pending.remindersSoFar = priorReminders ?? 0;
 
     const admins = await resolveAudience({
@@ -974,7 +1118,7 @@ export async function runChecklistReminders(
       "CHECKLIST_SUPPRESS_EMAIL=1 — computed the run and sent nothing."
     );
     result.orgsReminded = 0;
-    return result;
+    return;
   }
 
   if (dryRun) {
@@ -994,10 +1138,10 @@ export async function runChecklistReminders(
       });
     }
     result.orgsReminded = result.preview!.length;
-    return result;
+    return;
   }
 
-  if (recipients.length === 0) return result;
+  if (recipients.length === 0) return;
 
   const campaignResult = await createCampaign({
     name: `Checklist reminders — ${pendingByOrg.size} organisation${pendingByOrg.size === 1 ? "" : "s"}`,
@@ -1013,14 +1157,270 @@ export async function runChecklistReminders(
   if (campaignResult.success && campaignResult.campaignId) {
     await executeCampaignSend(campaignResult.campaignId);
     if (sentLog.length > 0) {
-      await db.from("conference_checklist_reminder_log").insert(sentLog);
+      // A log row that failed to write means the same reminder goes again
+      // tomorrow, so it is an error worth seeing, not a silent one.
+      const { error: logError } = await db.from("conference_checklist_reminder_log").insert(sentLog);
+      if (logError) result.errors.push(`Sent, but the reminder log did not save: ${logError.message}`);
     }
     result.orgsReminded += pendingByOrg.size;
   } else {
     result.errors.push(`Campaign creation failed — ${campaignResult.error}`);
   }
 
-  return result;
+  return;
+}
+
+/**
+ * ATTENDEES, ANSWERING FOR THEMSELVES.
+ *
+ * Personal tasks (book your hotel, check your badge, say who you want to meet,
+ * the CANCOLL consent) lived only on /me, and nothing ever emailed the person
+ * who owed them. Their company admin was asked instead, as a stand-in: Craig
+ * Bauer, not attending, chased for agreements and meeting picks that were his
+ * registered attendee's to give. Steve, 2026-12-02: for a member store those
+ * are an individual choice, so the ask goes to the attendee.
+ *
+ * Same template, same cadence, same cards as the company email. Only the grain
+ * differs:
+ *  · WHO still owes what comes from loadPersonTaskStatus, the admin roll-up's
+ *    outstanding list, so this email cannot disagree with the count staff see
+ *    or with the attendee's own page.
+ *  · A list's checkpoint wakes the attendees who still owe something ON THAT
+ *    LIST. Unlike the company email, finishing a list keeps its checkpoint from
+ *    writing to you: every personal item sits on a list with its own marks, so
+ *    anything else you owe still arrives on its own schedule.
+ *  · What they get is everything they still owe: one email, a section per list.
+ */
+async function remindPeople(
+  db: AdminClient,
+  checklists: ChecklistRow[],
+  tasks: ActiveTask[],
+  doors: Doors,
+  asks: Asks,
+  result: ChecklistRunResult,
+  dryRun: boolean
+): Promise<void> {
+  const open = checklists.flatMap((checklist) => {
+    const door = doors.get(checklist.id);
+    if (!asks(checklist.id, "person") || door?.status !== "fulfilled" || !door.value) return [];
+    return [{ checklist, checkpoint: door.value }];
+  });
+  if (open.length === 0) return;
+
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  const checklistById = new Map(checklists.map((checklist) => [checklist.id, checklist]));
+
+  type Due = {
+    conferenceId: string;
+    log: { checklist_id: string; checkpoint_id: string; person_id: string }[];
+    triggeredLists: Set<string>;
+  };
+  const dueByPerson = new Map<string, Due>();
+  /** Every task each attendee still owes, across every active list. */
+  const owedByPerson = new Map<string, string[]>();
+
+  for (const conferenceId of [...new Set(open.map((o) => o.checklist.conference_id))]) {
+    try {
+      const status = await loadPersonTaskStatus(db, conferenceId);
+      for (const task of status.tasks) {
+        for (const person of task.outstanding) {
+          (owedByPerson.get(person.personId) ?? owedByPerson.set(person.personId, []).get(person.personId)!).push(task.taskId);
+        }
+      }
+      for (const { checklist, checkpoint } of open.filter((o) => o.checklist.conference_id === conferenceId)) {
+        const onThisList = new Set(
+          tasks.filter((t) => t.checklist_id === checklist.id && t.audience === "person").map((t) => t.id)
+        );
+        const logged = await loggedAt(db, checkpoint, "person");
+        for (const [personId, owed] of owedByPerson) {
+          if (logged.has(personId) || !owed.some((taskId) => onThisList.has(taskId))) continue;
+          const due = dueByPerson.get(personId) ?? { conferenceId, log: [], triggeredLists: new Set<string>() };
+          due.log.push({ checklist_id: checklist.id, checkpoint_id: checkpoint.id, person_id: personId });
+          due.triggeredLists.add(checklist.id);
+          dueByPerson.set(personId, due);
+        }
+      }
+    } catch (err) {
+      result.errors.push(`Attendee reminders for conference ${conferenceId}: ${err instanceof Error ? err.message : "Unknown error"}`);
+    }
+  }
+  if (dueByPerson.size === 0) return;
+
+  const conferenceIds = [...new Set([...dueByPerson.values()].map((d) => d.conferenceId))];
+  const { data: peopleRows, error: peopleError } = await db
+    .from("conference_people")
+    .select("id, user_id, contact_email, display_name, organization_id, contact_id, canonical_person_id, assignment_status, organization:organizations(name, type, is_test)")
+    .in("conference_id", conferenceIds);
+  if (peopleError) {
+    result.errors.push(`Attendee reminders: could not load attendees: ${peopleError.message}`);
+    return;
+  }
+  const personById = new Map((peopleRows ?? []).map((row) => [row.id as string, row]));
+  const dueIds = [...dueByPerson.keys()];
+  const userIds = dueIds.map((id) => personById.get(id)?.user_id as string | null).filter((id): id is string => Boolean(id));
+  const contactIds = dueIds
+    .map((id) => {
+      const row = personById.get(id);
+      return ((row?.contact_id as string | null) || (row?.canonical_person_id as string | null)) ?? null;
+    })
+    .filter((id): id is string => Boolean(id));
+
+  // ⛔ In slices: a long `.in()` list comes back as Bad Request, not rows.
+  const slices = <T,>(values: T[], size = 150) =>
+    Array.from({ length: Math.ceil(values.length / size) }, (_, i) => values.slice(i * size, (i + 1) * size));
+  const [emailByUser, contactRows, priorRows] = await Promise.all([
+    lookupUserEmailsByIds(db, userIds),
+    Promise.all(slices(contactIds).map((ids) => db.from("contacts").select("id, first_name").in("id", ids))).then((rs) =>
+      rs.flatMap((r) => r.data ?? [])
+    ),
+    Promise.all(
+      slices(dueIds).map((ids) => db.from("conference_checklist_reminder_log").select("person_id").in("person_id", ids))
+    ).then((rs) => rs.flatMap((r) => r.data ?? [])),
+  ]);
+  const firstNameByContact = new Map(contactRows.map((c) => [c.id as string, (c.first_name as string | null)?.trim() || null]));
+  const priorByPerson = new Map<string, number>();
+  for (const row of priorRows) {
+    const id = row.person_id as string | null;
+    if (id) priorByPerson.set(id, (priorByPerson.get(id) ?? 0) + 1);
+  }
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca";
+  const recipients: { email: string; name: string | null; variableOverrides: Record<string, string> }[] = [];
+  const sentLog: { checklist_id: string; checkpoint_id: string; person_id: string; organization_id: string | null }[] = [];
+  let conferenceIdForAudience: string | null = null;
+  let previewed = 0;
+
+  for (const [personId, due] of dueByPerson) {
+    const row = personById.get(personId);
+    if (!row) continue;
+    const org = (Array.isArray(row.organization) ? row.organization[0] : row.organization) as
+      | { name: string | null; type: string | null; is_test: boolean | null }
+      | null;
+    // Test schools never get real mail, and CSC's own staff are running the
+    // conference, not being chased through it.
+    if (org?.is_test || org?.type === "Staff") continue;
+    // The link is their own signed-in page: no login, or a seat still waiting
+    // on its holder to activate, has no page to send them to yet.
+    if (!row.user_id || row.assignment_status !== "assigned") continue;
+    const email = emailByUser[row.user_id as string] ?? (row.contact_email as string | null);
+    if (!email) continue;
+
+    const owed = (owedByPerson.get(personId) ?? [])
+      .map((taskId) => tasksById.get(taskId))
+      .filter((task): task is ActiveTask => Boolean(task && checklistById.has(task.checklist_id)));
+    if (owed.length === 0) continue;
+
+    // One section per list, nearest close first, each card carrying its own date.
+    const byList = new Map<string, ActiveTask[]>();
+    for (const task of owed) (byList.get(task.checklist_id) ?? byList.set(task.checklist_id, []).get(task.checklist_id)!).push(task);
+    const sections = [...byList.entries()]
+      .map(([checklistId, listTasks]) => {
+        const checklist = checklistById.get(checklistId)!;
+        const items = listTasks.map((task) => {
+          const destination = getPersonTaskDestination(task.check_type as CheckType);
+          return {
+            name: task.name,
+            description: task.description,
+            deadline: task.deadline_at ?? checklist.deadline_at,
+            selfReported: task.check_type === "self_reported",
+            hardensBecause: task.hardens_because,
+            cta: destination
+              ? { label: destination.label, url: `${appUrl}${destination.path}` }
+              : { label: "Open your conference page", url: `${appUrl}/me#conference_checklist` },
+          };
+        });
+        return {
+          checklistName: checklist.name,
+          closesAt: checklist.deadline_at,
+          openItemsHtml: renderOpenItemsHtml(items, "unstated"),
+          itemNames: listTasks.map((task) => task.name),
+          subjectLines: listTasks.flatMap((task) => (task.subject_lines ?? []).filter(Boolean)),
+          triggered: due.triggeredLists.has(checklistId),
+          daysOut: Math.ceil((new Date(checklist.deadline_at).getTime() - Date.now()) / 86_400_000),
+        };
+      })
+      .sort((a, b) => a.closesAt.localeCompare(b.closesAt));
+
+    const conference = checklistById.get(owed[0].checklist_id)!.conference;
+    const conferenceYear = (Array.isArray(conference) ? conference[0] : conference)?.year ?? new Date().getFullYear();
+    const remindersSoFar = priorByPerson.get(personId) ?? 0;
+    const lead = pickLeadSection(sections, remindersSoFar);
+    const ordered = lead ? [lead, ...sections.filter((x) => x !== lead)] : sections;
+    const name = ((row.contact_id as string | null) || (row.canonical_person_id as string | null))
+      ? firstNameByContact.get(((row.contact_id as string | null) || (row.canonical_person_id as string | null))!) ?? null
+      : null;
+    const displayName = (row.display_name as string | null)?.trim() || null;
+
+    if (dryRun) {
+      result.preview!.push({
+        organizationId: (row.organization_id as string | null) ?? "",
+        organization: org?.name ?? "",
+        recipients: [email],
+        items: sections.flatMap((x) => x.itemNames),
+        personId,
+        person: displayName ?? email,
+      });
+      previewed++;
+      continue;
+    }
+
+    conferenceIdForAudience ??= due.conferenceId;
+    recipients.push({
+      email,
+      name: displayName,
+      variableOverrides: {
+        contact_name: name || displayName || "there",
+        // The template bolds the company before the intro line. A personal
+        // list is not the company's, so the sentence carries its own subject.
+        org_name: "",
+        intro_line: renderFraming({ deadline_at: ordered[0].closesAt }, conferenceYear, "person").intro_line,
+        checklist_name: `${conferenceYear} conference checklist`,
+        headline_action: pickSubjectLine({ conferenceYear, remindersSoFar, sections }),
+        open_items_html: ordered
+          .map((x) => `<p style="margin:18px 0 4px;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6b7280">${x.checklistName}</p>\n${x.openItemsHtml}`)
+          .join("\n"),
+        consent_note: "",
+        where_to_track:
+          `<p style="margin:18px 0 0;font-size:13px;color:#6b7280;line-height:1.55">` +
+          `You don't need to keep this email. Your list is always on ` +
+          `<a href="${appUrl}/me#conference_checklist" style="color:#163D6D">your own conference page</a>.` +
+          `</p>`,
+        conference_year: String(conferenceYear),
+      },
+    });
+    sentLog.push(...due.log.map((entry) => ({ ...entry, organization_id: (row.organization_id as string | null) ?? null })));
+  }
+
+  if (dryRun) {
+    result.peopleReminded = previewed;
+    return;
+  }
+  if (recipients.length === 0) return;
+  if (checklistEmailSuppressed()) {
+    result.errors.push("CHECKLIST_SUPPRESS_EMAIL=1 — computed the attendee reminders and sent nothing.");
+    return;
+  }
+
+  const campaignResult = await createCampaign({
+    name: `Checklist reminders: ${recipients.length} attendee${recipients.length === 1 ? "" : "s"}`,
+    templateKey: "conference_checklist_reminder",
+    audience: {
+      type: "custom_recipient_list",
+      filters: { conference_instance_id: conferenceIdForAudience ?? undefined, recipients },
+    },
+    triggerSource: "conference",
+    automationMode: "auto_send",
+  });
+  if (!campaignResult.success || !campaignResult.campaignId) {
+    result.errors.push(`Attendee campaign creation failed: ${campaignResult.error}`);
+    return;
+  }
+  await executeCampaignSend(campaignResult.campaignId);
+  if (sentLog.length > 0) {
+    const { error: logError } = await db.from("conference_checklist_reminder_log").insert(sentLog);
+    if (logError) result.errors.push(`Sent to attendees, but the reminder log did not save: ${logError.message}`);
+  }
+  result.peopleReminded = recipients.length;
 }
 
 /**

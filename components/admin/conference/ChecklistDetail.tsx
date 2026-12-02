@@ -40,6 +40,8 @@ interface LogRow {
   id: string;
   sent_at: string;
   organization: { name: string }[] | { name: string } | null;
+  /** Set when the reminder went to an attendee about their own items. */
+  person?: { display_name: string | null }[] | { display_name: string | null } | null;
   checkpoint: { days_before_deadline: number }[] | { days_before_deadline: number } | null;
 }
 
@@ -275,7 +277,7 @@ export default function ChecklistDetail({
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50">
-                  <th className="px-4 py-2 text-left font-medium text-gray-600">Organization</th>
+                  <th className="px-4 py-2 text-left font-medium text-gray-600">Sent to</th>
                   <th className="px-4 py-2 text-left font-medium text-gray-600">Checkpoint</th>
                   <th className="px-4 py-2 text-left font-medium text-gray-600">Sent</th>
                 </tr>
@@ -283,10 +285,20 @@ export default function ChecklistDetail({
               <tbody className="divide-y divide-gray-100">
                 {log.map((row) => {
                   const org = one(row.organization);
+                  const person = one(row.person ?? null);
                   const cp = one(row.checkpoint);
                   return (
                     <tr key={row.id}>
-                      <td className="px-4 py-2 text-gray-900">{org?.name ?? "—"}</td>
+                      <td className="px-4 py-2 text-gray-900">
+                        {person ? (
+                          <>
+                            {person.display_name ?? "Attendee"}
+                            {org ? <span className="text-gray-500">, {org.name}</span> : null}
+                          </>
+                        ) : (
+                          org?.name ?? "—"
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-gray-500">
                         {cp ? `${cp.days_before_deadline}d before deadline` : "—"}
                       </td>

@@ -36,8 +36,8 @@ const CHECKPOINTS: Record<string, { id: string; days_before_deadline: number }[]
 };
 
 const TASKS: Record<string, unknown[]> = {
-  "cl-exhibitor": [{ id: "t-1", name: "Assign booth staff", description: "d", check_type: "self_reported", check_entity_id: null }],
-  "cl-directory": [{ id: "t-2", name: "Complete your listing", description: "d", check_type: "self_reported", check_entity_id: null }],
+  "cl-exhibitor": [{ id: "t-1", checklist_id: "cl-exhibitor", audience: "org", name: "Assign booth staff", description: "d", check_type: "self_reported", check_entity_id: null }],
+  "cl-directory": [{ id: "t-2", checklist_id: "cl-directory", audience: "org", name: "Complete your listing", description: "d", check_type: "self_reported", check_entity_id: null }],
 };
 
 const captured = {
@@ -68,7 +68,10 @@ vi.mock("@/lib/supabase/admin", () => ({
           case "conference_checklist_checkpoints":
             return CHECKPOINTS[String(filters.checklist_id)] ?? [];
           case "conference_checklist_tasks":
-            return TASKS[String(filters.checklist_id)] ?? [];
+            // Unfiltered by list: the run's one read of every active task.
+            return filters.checklist_id === undefined
+              ? Object.values(TASKS).flat()
+              : TASKS[String(filters.checklist_id)] ?? [];
           case "entity_balances": return [{ organization_id: ORG }];
           case "conference_checklist_reminder_log": return [];
           case "organizations": return [{ name: "Greentown Canada", slug: "greentown" }];

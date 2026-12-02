@@ -93,7 +93,7 @@ describe("one email per organisation, not one per checklist", () => {
   });
 
   it("creates a single campaign after the checklist loop, not inside it", () => {
-    const loopEnd = source.indexOf("if (pendingByOrg.size === 0) return result;");
+    const loopEnd = source.indexOf("if (pendingByOrg.size === 0) return;");
     const campaignAt = source.indexOf("const campaignResult = await createCampaign(");
     expect(loopEnd).toBeGreaterThan(0);
     expect(campaignAt).toBeGreaterThan(loopEnd);
