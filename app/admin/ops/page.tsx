@@ -20,7 +20,7 @@ import {
   ignoreQBReconciliationItemAction,
   recordTaxSignOffAction,
 } from "@/lib/actions/ops";
-import { approveApplication, rejectApplication, resendApplicationInvite } from "@/lib/actions/applications";
+import { rejectApplication, resendApplicationInvite } from "@/lib/actions/applications";
 import { Timestamp } from "@/components/ui/LocalDate";
 import PendingSubmitButton from "@/components/ui/PendingSubmitButton";
 
@@ -2165,18 +2165,15 @@ export default async function AdminOpsPage({ searchParams }: OpsPageProps) {
                   </p>
                   {row.status === "pending_review" ? (
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <form
-                        action={async () => {
-                          "use server";
-                          await approveApplication(row.id);
-                        }}
+                      {/* Approving happens on the Applications page only. It can
+                          stop to warn about a duplicate org or ask for a member's
+                          Student FTE, and a form here could not show either. */}
+                      <a
+                        href="/admin/applications"
+                        className="rounded-md border border-emerald-300 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
                       >
-                        <PendingSubmitButton
-                          label="Approve"
-                          pendingLabel="Approving…"
-                          className="rounded-md border border-emerald-300 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
-                        />
-                      </form>
+                        Approve in Applications
+                      </a>
                       <form
                         action={async (formData: FormData) => {
                           "use server";
