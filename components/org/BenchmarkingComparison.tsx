@@ -10,6 +10,8 @@ interface BenchmarkingComparisonProps {
   /** One year's rows, already reduced to what this table renders. */
   allBenchmarking: PeerRow[];
   currentOrgId: string;
+  /** The page has already said why names are withheld, above the table. */
+  reasonShownAbove?: boolean;
 }
 
 type SortField =
@@ -67,6 +69,7 @@ function bandBg(b: 'top' | 'bottom' | null): string {
 export default function BenchmarkingComparison({
   allBenchmarking,
   currentOrgId,
+  reasonShownAbove = false,
 }: BenchmarkingComparisonProps) {
   const [sortField, setSortField] = useState<SortField>('total_sales');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
@@ -79,6 +82,20 @@ export default function BenchmarkingComparison({
   );
 
   const currentYear = allBenchmarking[0]?.fiscal_year ?? null;
+
+  /*
+    An unnamed row arrives without its type, mandate or enrolment, because
+    those name a store as surely as its name does. So the tabs can only group
+    named rows, and a store that chose not to be named, reading its own page,
+    has nothing to group: say why instead of offering tabs that hold one row.
+  */
+  const others = allBenchmarking.filter((b) => b.organization_id !== currentOrgId);
+  const othersNamed = others.some((b) => b.organization !== null);
+  const canGroup = Boolean(currentOrg) && othersNamed;
+  // Nobody else named means the viewer withheld their own name: a store that
+  // agreed sees everyone who agreed too. Not keyed to the viewer's own row,
+  // which is missing from a year they did not file (Langara and FY2025).
+  const youAreUnnamed = others.length > 0 && !othersNamed && !reasonShownAbove;
 
   // Compute derived metrics for all rows
   const withMetrics = useMemo(() => {
@@ -234,6 +251,7 @@ export default function BenchmarkingComparison({
             </p>
           </div>
 
+          {canGroup && (
           <div className="flex gap-1">
             {peerGroupTabs.map((tab) => (
               <button
@@ -252,7 +270,16 @@ export default function BenchmarkingComparison({
               </button>
             ))}
           </div>
+          )}
         </div>
+
+        {youAreUnnamed && (
+          <p className="text-xs text-gray-600">
+            Other stores aren&apos;t named here because you chose not to have your store named.
+            It works both ways: your figures count without your name, and you see everyone
+            else&apos;s the same way.
+          </p>
+        )}
 
         {/* Table */}
         <div className="overflow-x-auto rounded-lg border border-gray-200">

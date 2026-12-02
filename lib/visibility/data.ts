@@ -25,6 +25,7 @@ import {
   projectPeerRows,
   mayReceivePeerSet,
   yearsOpenTo,
+  resultsTierFor,
   type PeerRow,
   type PeerRowInput,
 } from "@/lib/benchmarking/org-page-visibility";
@@ -329,6 +330,30 @@ export async function getOrganizationForViewer(
   let benchmarkingWithheldReason: string | null = null;
 
   /*
+    ONE year of peers: the year on screen where there are peers for it,
+    otherwise the newest this viewer is entitled to. Every released year came
+    through together, so releasing FY2026 would have listed each store twice
+    and ranked the two years against each other.
+  */
+  const peerYears = openYears([
+    ...new Set(raw.allBenchmarking.map((b) => b.fiscal_year)),
+  ]).sort((a, b) => b - a);
+  const onScreen = visibleBenchmarking?.fiscal_year;
+  const peerYear =
+    onScreen !== undefined && peerYears.includes(onScreen) ? onScreen : peerYears[0];
+
+  /*
+    The viewer's choice for THAT year. The newest filing decides which years are
+    open; what the viewer agreed to for the year in front of them decides how
+    much of it they see. A store named in FY2025 sees FY2025 named, the way the
+    compare page has always read it.
+  */
+  const yearStanding =
+    viewerInExchange && peerYear !== undefined && peerYear !== standing.fiscalYear
+      ? await loadViewerBenchmarkingStanding(viewer.viewerOrgIds ?? [], peerYear)
+      : standing;
+
+  /*
     The peer set is gated and projected UNCONDITIONALLY, before anything else
     touches it. Both of those used to happen inside `if (visibleBenchmarking)`,
     which is a different question — it asks whether THIS page's store has a
@@ -339,11 +364,19 @@ export async function getOrganizationForViewer(
   const decision = resolveOrgPageBenchmarking({
     targetDisclosureLevel: (visibleBenchmarking as { disclosure_level?: string | null } | null)
       ?.disclosure_level,
-    viewerFiled: standing.filed,
-    viewerDisclosureLevel: standing.disclosureLevel,
+    viewerFiled: yearStanding.filed,
+    viewerDisclosureLevel: yearStanding.disclosureLevel,
     isOwnOrg: isOwnOrgViewer,
     isStaff: isStaffViewer,
   });
+
+  /*
+    ⛔ Names follow the viewer's own choice, not the page they are on. This was
+    `decision.show === "detail"`, and "detail" is about the store on the page:
+    every store gets it on its own page. So a store that chose not to be named
+    went home and found every other store named there.
+  */
+  const nameThem = isStaffViewer || resultsTierFor(yearStanding) === "full";
 
   if (!viewerInExchange || decision.show === "none") {
     // Nothing. A non-participant does not receive the group's figures, and
@@ -361,18 +394,6 @@ export async function getOrganizationForViewer(
       benchmarkingWithheldReason = decision.reason;
     }
 
-    /*
-      ONE year of peers: the year on screen where there are peers for it,
-      otherwise the newest this viewer is entitled to. Every released year came
-      through together, so releasing FY2026 would have listed each store twice
-      and ranked the two years against each other.
-    */
-    const peerYears = openYears([
-      ...new Set(raw.allBenchmarking.map((b) => b.fiscal_year)),
-    ]).sort((a, b) => b - a);
-    const onScreen = visibleBenchmarking?.fiscal_year;
-    const peerYear =
-      onScreen !== undefined && peerYears.includes(onScreen) ? onScreen : peerYears[0];
     let peerRows = raw.allBenchmarking.filter((b) => b.fiscal_year === peerYear);
 
     try {
@@ -406,7 +427,7 @@ export async function getOrganizationForViewer(
       visibleAllBenchmarking = projectPeerRows(
         peerRows as unknown as PeerRowInput[],
         {
-          nameThem: decision.show === "detail",
+          nameThem,
           viewerOrgIds: viewer.viewerOrgIds ?? [],
           statementById,
         },

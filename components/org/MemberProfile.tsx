@@ -1353,6 +1353,7 @@ export default function MemberProfile({
               <BenchmarkingComparison
                 allBenchmarking={allBenchmarking}
                 currentOrgId={organization.id}
+                reasonShownAbove
               />
             </div>
           </div>

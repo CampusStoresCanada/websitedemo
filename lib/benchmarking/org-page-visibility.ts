@@ -23,6 +23,12 @@ import type { StatementParts } from "./financial-lines";
  * RECIPROCITY OF THE CHOICE. A store that withholds its own detail does not
  * receive others' detail. Same rule resolveCut already applies, restated here
  * rather than imported, because this path has no cut to resolve.
+ *
+ * ⛔ On its OWN page too. "A store always sees its own figures" was allowed to
+ * mean "and everyone else's names", so the first two stores to choose
+ * aggregate-only were shown every other store by name on their own page while
+ * other stores' pages withheld them. Naming is decided by the viewer's choice
+ * for the year on screen, wherever they are standing.
  */
 
 export type BenchmarkingVisibility =
@@ -109,7 +115,13 @@ export async function loadViewerBenchmarkingStanding(
    * The year whose results are being shown. Entitlement is per year: FY2026
    * results are bought by filing FY2026, and a store that filed in 2025 and
    * skipped 2026 is a non-participant in 2026. Omit to take the newest year
-   * they have filed, which is what the org page does when no year is in play.
+   * they have filed, which is what decides which years are open to them.
+   *
+   * With a year, the standing is the filing FOR that year, and so is the
+   * disclosure choice: a store named in FY2025 sees FY2025 named, whatever it
+   * chose for FY2026. A store that skipped the year but filed a later one (which
+   * is what opens it, see yearsOpenTo) is held to the nearest later filing, the
+   * only choice it has made that covers it. Never an earlier one.
    */
   fiscalYear?: number | null,
 ): Promise<ViewerStanding> {
@@ -122,9 +134,10 @@ export async function loadViewerBenchmarkingStanding(
     .in("organization_id", viewerOrgIds)
     .neq("status", "draft");
 
-  if (typeof fiscalYear === "number") q = q.eq("fiscal_year", fiscalYear);
+  const forYear = typeof fiscalYear === "number";
+  if (forYear) q = q.gte("fiscal_year", fiscalYear);
 
-  const { data } = await q.order("fiscal_year", { ascending: false }).limit(1);
+  const { data } = await q.order("fiscal_year", { ascending: forYear }).limit(1);
 
   const row = data?.[0];
   if (!row) return { filed: false, disclosureLevel: null, fiscalYear: null };
@@ -249,18 +262,17 @@ export interface PeerRowInput {
 /**
  * Reduce the peer set to what may leave the server.
  *
- * `nameThem` false strips every store's identity — used when the viewer has
- * not filed, or has withheld their own detail. The rows stay so the shape of
- * the group is still readable, which is the whole promise of aggregate-only:
- * your figures count either way.
+ * `nameThem` false strips every store's identity, for a viewer who withheld
+ * their own name. The rows stay so the shape of the group is still readable,
+ * which is the whole promise of aggregate-only: your figures count either way.
  *
  * A store that chose aggregate-only loses its name for everyone regardless,
  * while keeping its row in the set so it still counts toward the middle.
  *
- * ⛔ And loses everything that says which store it is: its id, enrolment, type,
- * mandate, footage and revenue. Enrolment alone names most of the membership,
- * so a row without a name but with those was a named row. Only ratios are left,
- * which is all the middle needs. FY2026 is the first year anyone chose this.
+ * ⛔ An unnamed row, for either reason, loses everything that says which store
+ * it is: its id, enrolment, type, mandate, footage and revenue. Enrolment alone
+ * names most of the membership, so a row without a name but with those was a
+ * named row. Only ratios are left, which is all the middle needs.
  */
 export function projectPeerRows<T extends PeerRowInput>(
   rows: T[],
@@ -271,7 +283,15 @@ export function projectPeerRows<T extends PeerRowInput>(
     statementById?: Map<string, StatementParts>;
   },
 ): PeerRow[] {
-  return rows.map((row, index) => {
+  /*
+    Arrival order is the database's, which can follow when each store last
+    saved. A table with no revenue to sort by falls back on it, and so does the
+    opaque id below. Ordered by a random key instead, so neither says anything.
+  */
+  const ordered = [...rows].sort((a, b) =>
+    a.organization_id < b.organization_id ? -1 : a.organization_id > b.organization_id ? 1 : 0,
+  );
+  return ordered.map((row, index) => {
     const out: Record<string, unknown> = {};
     for (const f of PEER_FIELDS) out[f] = row[f];
 
@@ -290,7 +310,7 @@ export function projectPeerRows<T extends PeerRowInput>(
       ? { id: row.organization.id, name: row.organization.name, slug: row.organization.slug }
       : null;
 
-    if (optedOut && !isOwn) {
+    if (!mayName) {
       out.organization_id = `unnamed-${index}`;
       for (const f of IDENTIFYING) out[f] = null;
     }

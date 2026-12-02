@@ -316,11 +316,50 @@ describe("the projected peer row", () => {
     expect(r.net_margin_pct).toBeNull();
   });
 
-  it("strips names when the viewer is not entitled to them", () => {
-    const [r] = projectPeerRows(rows, { nameThem: false, viewerOrgIds: [] });
-    expect(r.organization).toBeNull();
-    // The row survives, because the store still counts toward every figure.
-    expect(r.organization_id).toBe("a");
+  it("strips names, and what stands in for them, when the viewer is not entitled to them", () => {
+    // A store that chose not to be named, reading any page, its own included.
+    const named = {
+      ...rows[0],
+      fiscal_year: 2025,
+      enrollment_fte: 10_891,
+      institution_type: "University",
+      total_square_footage: 9_000,
+      total_gross_sales_instore: 600_000,
+      total_online_sales: 400_000,
+      total_cogs: 700_000,
+    };
+    const [r] = projectPeerRows([named], { nameThem: false, viewerOrgIds: ["z"] });
+    // The row survives, because the store still counts toward every figure,
+    // but nothing on it says which store it is. Enrolment alone would.
+    expect(r).toMatchObject({
+      organization: null,
+      organization_id: "unnamed-0",
+      enrollment_fte: null,
+      institution_type: null,
+      operations_mandate: null,
+      total_square_footage: null,
+      total_revenue: null,
+      gross_margin_pct: 30,
+      online_pct: 40,
+    });
+  });
+
+  it("still shows the unnamed viewer its own row in full", () => {
+    const own = {
+      ...rows[0],
+      fiscal_year: 2025,
+      enrollment_fte: 10_891,
+      disclosure_level: "aggregate_only",
+      total_gross_sales_instore: 600_000,
+      total_online_sales: 400_000,
+    };
+    const [mine] = projectPeerRows([own], { nameThem: false, viewerOrgIds: ["a"] });
+    expect(mine).toMatchObject({
+      organization: { id: "a", name: "Store A" },
+      organization_id: "a",
+      enrollment_fte: 10_891,
+      total_revenue: 1_000_000,
+    });
   });
 
   it("keeps a store's own name even when it opted out to everyone else", () => {
