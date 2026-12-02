@@ -2,6 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { CheckCircle2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
   createHotProductPhotoUpload,
@@ -216,6 +217,7 @@ export default function HotProductForm({
     whyHot: draft.whyHot,
   };
   const gaps = hotProductGaps(live);
+  const done = !error && gaps.length === 0 && saved.completedAt !== null;
 
   const id = (name: string) => `${name}-${product.id}`;
 
@@ -422,7 +424,7 @@ export default function HotProductForm({
         </div>
       </fieldset>
 
-      <div className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+      <div className="flex flex-col gap-4 lg:sticky lg:top-24 lg:self-start">
         <div className="overflow-hidden rounded-lg border border-gray-200 shadow-sm">
           <HotProductSlide
             preview
@@ -443,37 +445,60 @@ export default function HotProductForm({
           />
         </div>
 
-        <div className="text-sm" role="status" aria-live="polite">
+        {/* Loud, because with nothing to press this box is the only sign it
+            worked. Under the slide on a wide screen, where it sits beside the
+            answer you finish on; straight after the form on a phone. */}
+        <div
+          role="status"
+          aria-live="polite"
+          className={`order-first rounded-lg border p-4 text-sm lg:order-none ${
+            error ? "border-red-200 bg-red-50" : done ? "border-green-200 bg-green-50" : "border-gray-200 bg-gray-50"
+          }`}
+        >
           {error ? (
             <p className="font-medium text-[#C81E22]">{error}</p>
+          ) : done ? (
+            <div className="flex gap-3">
+              <CheckCircle2 aria-hidden className="mt-0.5 h-6 w-6 shrink-0 text-green-600" />
+              <div>
+                <p className="text-lg font-semibold text-green-900">You&apos;re in. Your slide is done.</p>
+                <p className="mt-1 text-green-900">
+                  {reason === "second_product"
+                    ? "It's your store's second product, so it goes after everyone's first if there's time."
+                    : reason === "on_time"
+                      ? `You're number ${place} so far.`
+                      : "You're presenting near the end."}{" "}
+                  {!locked && "There's nothing to submit. Everything saved as you typed."}
+                </p>
+              </div>
+            </div>
           ) : gaps.length > 0 ? (
-            <p className="text-gray-700">
-              <span className="font-medium text-gray-900">Still needed:</span> {gaps.join(", ")}.{" "}
-              {pastClose
-                ? "You're presenting at the end, and you can still finish your slide."
-                : `Finish by ${closesOn} to hold your place.`}
-            </p>
-          ) : saved.completedAt === null ? (
-            <p className="text-gray-700">Saving your last answer…</p>
+            <>
+              <p className="text-gray-900">
+                <span className="font-semibold">Still needed:</span> {gaps.join(", ")}.
+              </p>
+              {!locked && (
+                <p className="mt-1 text-gray-700">
+                  It saves as you type, so there&apos;s no submit button.{" "}
+                  {pastClose
+                    ? "You're presenting at the end, and you can still finish your slide."
+                    : `Finish by ${closesOn} to hold your place.`}
+                </p>
+              )}
+            </>
           ) : (
-            <p className="text-gray-700">
-              <span className="font-medium text-gray-900">Your slide is done.</span>{" "}
-              {reason === "second_product"
-                ? "It's your store's second product, so it goes after everyone's first if there's time."
-                : reason === "on_time"
-                  ? `You're number ${place} so far.`
-                  : "You're presenting near the end."}
-            </p>
+            <p className="text-gray-700">Saving your last answer…</p>
           )}
-          <p className="mt-1 flex items-center gap-4 text-gray-500">
-            {status !== "idle" && <span>{status === "saving" ? "Saving…" : "Saved"}</span>}
-            {!locked && (
-              <button type="button" onClick={() => setConfirmRemove(true)} className="underline">
-                Remove this product
-              </button>
-            )}
-          </p>
         </div>
+
+        <p className="flex items-center gap-4 text-sm text-gray-500">
+          {status !== "idle" && <span>{status === "saving" ? "Saving…" : "Saved"}</span>}
+          {!locked && (
+            <button type="button" onClick={() => setConfirmRemove(true)} className="underline">
+              Remove this product
+            </button>
+          )}
+        </p>
       </div>
 
       <Modal
