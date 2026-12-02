@@ -117,3 +117,17 @@ export function boundsOf(
 export function isFitted(view: ViewBox, worldW: number): boolean {
   return view.w >= worldW - 0.5;
 }
+
+/**
+ * How far, in screen pixels, a finger may slide and still be tapping.
+ *
+ * A finger never lands perfectly still; touch screens report a pixel or two
+ * of movement on an ordinary tap. Treating any movement as a drag meant a tap
+ * on a booth panned the map by a pixel and selected nothing.
+ */
+export const TAP_SLOP_PX = 6;
+
+/** True once a press has moved far enough from where it started to be a drag. */
+export function isDrag(from: { x: number; y: number }, to: { x: number; y: number }): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) > TAP_SLOP_PX;
+}

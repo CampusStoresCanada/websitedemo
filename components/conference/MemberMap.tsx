@@ -6,7 +6,7 @@ import type { FloorPlanSurface } from "@/lib/conference/floor-surfaces";
 import type { MappedThing } from "@/lib/conference/member-map";
 import { explainMatch, type MatchReason } from "@/lib/explore/intent-search";
 import {
-  boundsOf, fitView, frameRect, isFitted, panBy, zoomAt, type ViewBox,
+  boundsOf, fitView, frameRect, isDrag, isFitted, panBy, zoomAt, type ViewBox,
 } from "@/lib/conference/map-view";
 
 /**
@@ -197,6 +197,7 @@ export default function MemberMap({
   // Distinguishes a tap from the end of a drag, so panning never selects a
   // booth the reader was only sliding past.
   const dragged = useRef(false);
+  const downAt = useRef({ x: 0, y: 0 });
 
   /** Client pixels → world units, via the rendered size. */
   const toWorld = useCallback((clientX: number, clientY: number) => {
@@ -221,6 +222,7 @@ export default function MemberMap({
     }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     dragged.current = false;
+    downAt.current = { x: e.clientX, y: e.clientY };
     pinchDist.current = null;
   };
 
@@ -247,11 +249,31 @@ export default function MemberMap({
 
     const dx = ((e.clientX - prev.x) / r.width) * view.w;
     const dy = ((e.clientY - prev.y) / r.height) * view.h;
-    if (Math.abs(dx) + Math.abs(dy) > 0) dragged.current = true;
+    // A finger never lands perfectly still. Counting any movement at all as a
+    // drag swallowed most taps on a phone.
+    if (isDrag(downAt.current, { x: e.clientX, y: e.clientY })) dragged.current = true;
     setView((v) => panBy(v, -dx, -dy, VIEW_W, VIEW_H));
   };
 
+  /**
+   * A tap, worked out from what is under the finger when it lifts.
+   *
+   * Not onClick on each booth. The svg captures the pointer on the way down
+   * (so a drag that leaves the map still pans), and Chrome then sends the
+   * click to the CAPTURING element — the svg — never the booth. Measured
+   * 2026-12-02: every tap on a booth arrived at the svg and selected nothing.
+   * elementFromPoint ignores capture, so it finds the booth that was tapped.
+   */
+  const tapAt = (clientX: number, clientY: number) => {
+    const id = document.elementFromPoint(clientX, clientY)
+      ?.closest("[data-entity]")?.getAttribute("data-entity");
+    const thing = id ? onThisSurface.find((t) => t.entityId === id) : null;
+    if (thing) setSelected(thing);
+  };
+
   const endPointer = (e: React.PointerEvent<SVGSVGElement>) => {
+    const lastFinger = pointers.current.size === 1 && pointers.current.has(e.pointerId);
+    if (e.type === "pointerup" && lastFinger && !dragged.current) tapAt(e.clientX, e.clientY);
     pointers.current.delete(e.pointerId);
     if (pointers.current.size < 2) pinchDist.current = null;
   };
@@ -464,7 +486,7 @@ export default function MemberMap({
               <g
                 key={t.entityId}
                 transform={t.rotation ? `rotate(${t.rotation} ${x + w / 2} ${y + h / 2})` : undefined}
-                onClick={() => { if (!dragged.current) setSelected(t); }}
+                data-entity={t.entityId}
                 className="cursor-pointer"
               >
                 {/* The background artwork draws each booth as a filled box with

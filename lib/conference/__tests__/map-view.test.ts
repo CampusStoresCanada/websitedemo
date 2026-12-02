@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  boundsOf, clampView, fitView, frameRect, isFitted, MAX_ZOOM, panBy, zoomAt,
+  boundsOf, clampView, fitView, frameRect, isDrag, isFitted, MAX_ZOOM, panBy, zoomAt,
 } from "../map-view";
 
 const W = 1000, H = 700;
@@ -99,5 +99,15 @@ describe("knowing when reset is pointless", () => {
   it("is fitted at full extent and not when zoomed", () => {
     expect(isFitted(fitView(W, H), W)).toBe(true);
     expect(isFitted({ x: 0, y: 0, w: 500, h: 350 }, W)).toBe(false);
+  });
+});
+
+describe("a tap versus a drag", () => {
+  it("is still a tap when the finger wobbles a pixel or two", () => {
+    expect(isDrag({ x: 100, y: 100 }, { x: 102, y: 101 })).toBe(false);
+  });
+
+  it("is a drag once the finger has really slid", () => {
+    expect(isDrag({ x: 100, y: 100 }, { x: 110, y: 100 })).toBe(true);
   });
 });
