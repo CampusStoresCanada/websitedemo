@@ -26,6 +26,12 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "6mb",
     },
   },
+  // The footer linked to /join for months while the page lived at /signup, so
+  // every "Join CSC" click was a 404 (a prospect reported it, 2026-12-01).
+  // Kept as a redirect so any copy of the old link still lands.
+  async redirects() {
+    return [{ source: "/join", destination: "/signup", permanent: true }];
+  },
   images: {
     remotePatterns: [
       {

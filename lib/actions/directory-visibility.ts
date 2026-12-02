@@ -56,7 +56,7 @@ async function assertOwnership(
       ok: false,
       error:
         "This address is shared by more than one person, so we can't tell which listing is yours. " +
-        "Email info@campusstorescanada.ca and we'll set it for you.",
+        "Email info@campusstores.ca and we'll set it for you.",
     };
   }
   return { ok: true };

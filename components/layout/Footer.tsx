@@ -42,7 +42,7 @@ export default async function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/join" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
+                <Link href="/signup" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
                   Join {identity.clientShortName}
                 </Link>
               </li>

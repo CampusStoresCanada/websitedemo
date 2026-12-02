@@ -684,8 +684,9 @@ export default function BenchmarkingSurveyForm({
     job is to be typed back in by hand.
 
     ⛔ Never a hardcoded host. This said campusstorescanada.ca, which I had not
-    checked: that domain carries CSC's mail but does not currently resolve as a
-    web host, so a reader typing it in would have got nowhere, with no link to
+    checked: that domain does not exist at all (NXDOMAIN, no web host and no
+    mail, measured 2026-12-02; CSC's mail is info@campusstores.ca), so a reader
+    typing it in would have got nowhere, with no link to
     click and nothing to explain why. Derived from the same env var the rest of
     the app builds its links from, so it is correct wherever this is deployed,
     and degrades to a plain instruction rather than a broken address.

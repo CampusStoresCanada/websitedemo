@@ -42,7 +42,7 @@ export async function sendConsentAsk(
     ? await db.from("conference_instances").select("year").eq("id", conferenceId).maybeSingle()
     : { data: null };
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstorescanada.ca";
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://www.campusstores.ca";
   const year = String(conference?.year ?? new Date().getUTCFullYear() + 1);
   const deadline = "1 November 2026";
 

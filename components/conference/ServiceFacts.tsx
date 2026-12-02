@@ -65,8 +65,8 @@ export default function ServiceFacts({
 
       {service.formMissing && (
         <p className="mt-2 text-sm text-amber-900">
-          We don&rsquo;t have their form yet —{" "}
-          <a href="mailto:info@campusstorescanada.ca" className="underline">ask us</a> for it.
+          We don&rsquo;t have their form yet.{" "}
+          <a href="mailto:info@campusstores.ca" className="underline">Ask us</a> for it.
         </p>
       )}
 

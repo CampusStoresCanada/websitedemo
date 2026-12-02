@@ -34,10 +34,10 @@ export default function OrgPayments({ summary }: { summary: OrgPaymentSummary })
       ) : (
         <p className="mt-1 text-sm text-amber-900">
           {outstanding.length === 1 ? "One order is" : `${outstanding.length} orders are`} still
-          awaiting payment. If you have paid by cheque or transfer it may not be recorded yet —
-          contact{" "}
-          <a href="mailto:info@campusstorescanada.ca" className="underline">
-            info@campusstorescanada.ca
+          awaiting payment. If you have paid by cheque or transfer it may not be recorded yet.
+          Contact{" "}
+          <a href="mailto:info@campusstores.ca" className="underline">
+            info@campusstores.ca
           </a>{" "}
           rather than paying twice.
         </p>

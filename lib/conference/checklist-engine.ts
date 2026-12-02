@@ -63,7 +63,7 @@ function renderFraming(checklist: {
 
   return {
     intro_line:
-      `has an entry in the <strong>${title}</strong> — the printed directory that ships to ` +
+      `has an entry in the <strong>${title}</strong>, the printed directory that ships to ` +
       `every member store and goes out at the conference. It goes to press on ` +
       `<strong>${deadline}</strong>, and a few things still need you:`,
     // Informational, NOT a task. The admin is told their staff are being asked
@@ -425,7 +425,7 @@ export async function buildChecklistDigest(
        */
       where_to_track:
         `<p style="margin:18px 0 0;font-size:13px;color:#6b7280;line-height:1.55">` +
-        `You don't need to keep this email — ${escapeHtml(org.name)}'s list is always at ` +
+        `You don't need to keep this email. ${escapeHtml(org.name)}'s list is always at ` +
         `<a href="${appUrl}/org/${org.slug}#conference_checklist" style="color:#163D6D">your organisation's page</a>, ` +
         `and anything that's yours personally is at ` +
         `<a href="${appUrl}/me#conference_checklist" style="color:#163D6D">your own conference page</a>.` +
