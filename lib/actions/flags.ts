@@ -122,7 +122,7 @@ export async function askCsc(input: {
         item.reason === "meeting" && item.meetingAssignment
           ? `Meeting with ${item.meetingAssignment.exhibitorName}`
           : item.title,
-        item.meetingAssignment?.suiteNumber != null ? `Suite ${item.meetingAssignment.suiteNumber}` : item.locationLabel,
+        item.meetingAssignment?.suiteNumber != null ? `Booth ${item.meetingAssignment.suiteNumber}` : item.locationLabel,
       ]
         .filter(Boolean)
         .join(", ");

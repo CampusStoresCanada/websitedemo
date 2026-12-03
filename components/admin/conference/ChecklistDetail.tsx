@@ -74,7 +74,7 @@ const CHECK_TYPE_LABELS: Record<CheckType | StaffCheckType, string> = {
   map_printed: "Map printed",
   attendee_list_printed: "Attendee list printed",
   schedule_emailed: "Everyone emailed their meeting schedule",
-  schedules_printed: "Individual schedules and suite door sheets printed",
+  schedules_printed: "Individual schedules and booth meeting sheets printed",
   meetings_confirmed: "Meetings so far confirmed (booth check-in cards)",
   bursary_proof_sent: "CANCOLL bursary proof sent",
 };

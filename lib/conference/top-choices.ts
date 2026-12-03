@@ -16,7 +16,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * ⛔ TWO GRAINS, because a trade show has two kinds of attendee. A DELEGATE
  * attends as a person and picks their own five — three buyers from one store
  * legitimately want three different sets of meetings. An EXHIBITOR attends as a
- * company; the suite meets whoever walks in, so the org has one list.
+ * company; its booth hosts whichever small group of buyers we bring, so the
+ * org has one list.
  *
  * `declaringContactId` null means the org is the subject, set means a person is
  * — the same convention `match_edges.subject_contact_id` uses, so the engine

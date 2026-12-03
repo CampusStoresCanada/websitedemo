@@ -313,9 +313,9 @@ export function PrintView({
             preview={{ title: "Individual schedules", src: sheet("/check-in/schedules?view=people"), printable: true }}
           />
           <OperateRow
-            title="Suite door sheets"
-            state="For each suite door: who meets there, and when."
-            preview={{ title: "Suite door sheets", src: sheet("/check-in/schedules?view=suites"), printable: true }}
+            title="Booth meeting sheets"
+            state="For each Connected booth: who meets there on Tuesday, and when."
+            preview={{ title: "Booth meeting sheets", src: sheet("/check-in/schedules?view=suites"), printable: true }}
           />
           <OperateRow
             title="Map"

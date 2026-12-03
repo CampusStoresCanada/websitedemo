@@ -368,7 +368,8 @@ export async function setRefusal(params: {
  * ⛔ The grain follows the event, not a permission. A trade show has people who
  * attend and companies that exhibit: a delegate picks for themselves because
  * three buyers from one store want three different sets of meetings, while an
- * exhibitor's suite meets whoever walks in, so the company has one list.
+ * exhibitor's booth hosts whichever small group of buyers we bring, so the
+ * company has one list.
  *
  * So the check here is "are you this person" — you hold a named seat at this
  * conference — rather than "do you speak for this company". An attendee who is

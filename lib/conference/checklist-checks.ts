@@ -733,7 +733,7 @@ export const STAFF_CHECKS: Record<StaffCheckType, StaffCheck> = {
       detail: null,
       actions: [
         { label: "Individual schedules", href: `${base}?view=people`, print: true },
-        { label: "Suite door sheets", href: `${base}?view=suites`, print: true },
+        { label: "Booth meeting sheets", href: `${base}?view=suites`, print: true },
       ],
     };
   },

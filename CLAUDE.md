@@ -106,6 +106,14 @@ Attach, then check with the text tools (`read_page`, `read_console_messages`,
 reloads — a fresh tab is the only way to be sure an error is current, not left over from a
 previous compile.
 
+## Connected Exhibitor meetings happen in the BOOTH
+
+On Tuesday, CSC brings small groups of buyers to each Connected Exhibitor's own
+booth. There is no private room and no one-on-one meeting. In code a `suite` is
+the scheduler's kind for a booth's meeting use (suite 107 = booth 107); to a
+member, an exhibitor or CANCOLL it is always "Booth 107". Enforced by
+`lib/conference/__tests__/meeting-words.test.ts`: if it fails, fix the copy.
+
 ## Gotchas that type-check clean and still break
 
 - **`"use server"` files may only export async functions.** Exporting a `const` from one

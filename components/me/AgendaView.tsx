@@ -175,8 +175,6 @@ export default function AgendaView({
                     {item.reason === "meeting" && item.meetingAssignment && (
                       <span className="ml-2 text-sm text-gray-600">
                         with {item.meetingAssignment.exhibitorName}
-                        {item.meetingAssignment.suiteNumber != null &&
-                          ` · suite ${item.meetingAssignment.suiteNumber}`}
                       </span>
                     )}
                     {item.locationLabel && (

@@ -10,8 +10,8 @@ import MyBlackoutEditor from "@/components/me/MyBlackoutEditor";
  *
  * ⛔ NOT behind org-admin rights. "If I am going to the conference I should be
  * given the choices." An attendee picks for themselves; the org page's version
- * of this is the exhibitor's, where the company has one list because the suite
- * meets whoever walks in.
+ * of this is the exhibitor's, where the company has one list because its booth
+ * hosts whichever small group of buyers we bring.
  *
  * ⛔ TWO SECTIONS, ONE QUESTION EACH — the same split as the org page. Merging
  * them into one screen with two controls per row turns a two-minute job into two

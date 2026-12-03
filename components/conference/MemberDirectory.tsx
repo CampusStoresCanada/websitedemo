@@ -530,8 +530,8 @@ function ConnectedBadge({ canPick, signedIn }: { canPick: boolean; signedIn: boo
       }
     >
       <span className="block font-semibold text-gray-900">A potential meeting</span>
-      This company has a meeting suite, so it can be booked into one-on-one meetings with
-      stores. Meetings aren&apos;t scheduled yet.{" "}
+      On Tuesday this company hosts small groups of buyers in its booth. Meetings aren&apos;t
+      scheduled yet.{" "}
       {canPick
         ? "To ask for one, add them to your top 5."
         : signedIn
@@ -606,14 +606,15 @@ function TopFiveButton({
         {company ? "Your company's top 5" : "Your top 5"}
       </span>
       {company
-        ? `The ${noun} your company most wants to meet in its suite. We schedule as many as we can. Your company has one list: anyone who manages it can change it here or on your company page until the meeting schedule is locked.`
-        : `The ${noun} you most want a one-on-one meeting with. We schedule as many as we can. You can change them here or on your own page until the meeting schedule is locked.`}
+        ? `The ${noun} your company most wants to meet in your booth on Tuesday. We schedule as many as we can. Your company has one list: anyone who manages it can change it here or on your company page until the meeting schedule is locked.`
+        : `The ${noun} you most want a Tuesday meeting with. We schedule as many as we can. You can change them here or on your own page until the meeting schedule is locked.`}
       {inTopFive && " Tap the button again to take them off."}
       {full && !inTopFive && ` You have picked ${limit}. Take one off to add this one.`}
       {!connected && (
         <span className="mt-2 block">
-          This company doesn&apos;t have a meeting suite this year, so we can&apos;t book a
-          meeting with them. Picking them still counts: it tells us you wanted to meet them.
+          This company isn&apos;t hosting Tuesday meetings this year, so we can&apos;t book one
+          with them. You&apos;ll find them on the floor Wednesday and Thursday. Picking them still
+          counts: it tells us you wanted to meet them.
         </span>
       )}
     </InfoPopover>

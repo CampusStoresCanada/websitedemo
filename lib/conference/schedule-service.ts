@@ -386,7 +386,9 @@ export async function getConferenceScheduleTimeline(
         startsAtLocal: formatLocalDateTime(startsAt, timeZone),
         endsAtLocal: formatLocalDateTime(endsAt, timeZone),
         dayKeyLocal: meetingDate,
-        locationLabel: assignment.suiteNumber ? `Suite ${assignment.suiteNumber}` : null,
+        // A suite is the meeting use of the booth with the same number, and
+        // the meeting happens at that booth. Members are never told "suite".
+        locationLabel: assignment.suiteNumber ? `Booth ${assignment.suiteNumber}` : null,
         audienceMode: "target_roles",
         targetRoles: ["delegate", "exhibitor"],
         isRequired: false,

@@ -67,7 +67,7 @@ export default async function MeetingSchedulesPage({
   const header = (
     <div className="mb-6 flex items-start justify-between gap-4 print:hidden">
       <div>
-        <h1 className="text-2xl font-bold">{view === "people" ? "Individual schedules" : "Suite door sheets"}</h1>
+        <h1 className="text-2xl font-bold">{view === "people" ? "Individual schedules" : "Booth meeting sheets"}</h1>
         <p className="text-sm text-gray-600">{meetings.length} meetings · one page each</p>
       </div>
       <PrintButton label="Print" />
@@ -97,7 +97,7 @@ export default async function MeetingSchedulesPage({
           .sort(([a], [b]) => a - b)
           .map(([suite, list]) => (
             <section key={suite} className="page mb-10">
-              <h2 className="text-3xl font-bold">Suite {suite || "—"}</h2>
+              <h2 className="text-3xl font-bold">Booth {suite || "—"}</h2>
               <table className="mt-4 w-full border-collapse text-sm">
                 <thead>
                   <tr className="border-b-2 border-gray-900 text-left">
@@ -155,7 +155,7 @@ export default async function MeetingSchedulesPage({
               <thead>
                 <tr className="border-b-2 border-gray-900 text-left">
                   <th className="w-40 py-2">When</th>
-                  <th className="w-20 py-2">Suite</th>
+                  <th className="w-20 py-2">Booth</th>
                   <th className="py-2">With</th>
                 </tr>
               </thead>

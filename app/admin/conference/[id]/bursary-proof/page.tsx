@@ -119,7 +119,7 @@ export default async function BursaryProofPage({ params }: { params: Promise<{ i
                   <tr className="border-b border-gray-400 text-left">
                     <th className="py-1.5">Delegate</th>
                     <th className="py-1.5">When</th>
-                    <th className="py-1.5">Suite</th>
+                    <th className="py-1.5">Booth</th>
                     <th className="py-1.5">Exhibitor</th>
                     <th className="py-1.5">Confirmed</th>
                   </tr>
