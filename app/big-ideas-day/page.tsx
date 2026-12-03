@@ -1,14 +1,12 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { readOne } from "@/lib/supabase/read";
 import { getOptionalAuthContext, isGlobalAdmin } from "@/lib/auth/guards";
-import { SALES_OPEN_STATUSES } from "@/lib/constants/conference";
 import { listConferenceOffers } from "@/lib/actions/conference-entities";
 import { loadTopicBoard } from "@/lib/actions/conference-topics";
 import OfferCard from "@/components/conference/OfferCard";
 import TopicBoard from "@/components/conference/TopicBoard";
-import { PRESENTATION_MINUTES, clock, loadBigIdeasDay, loadPartnersInRoom, roomPhrase, toMinutes } from "@/lib/conference/big-ideas-day";
+import { PRESENTATION_MINUTES, clock, loadBigIdeasDay, loadConferenceOnSale, loadPartnersInRoom, roomPhrase, toMinutes } from "@/lib/conference/big-ideas-day";
 import { getNamedProspectOffers } from "@/lib/actions/prospective-booth-checkout";
 import ExhibitCheckoutForm from "../conference/[year]/[edition]/exhibit/exhibit-checkout-form";
 
@@ -54,16 +52,8 @@ export default async function BigIdeasDayPage({
   const db = createAdminClient();
 
   // Same resolution /conference-in-a-box and /org/[slug] use — one answer to
-  // "which conference is selling right now".
-  const conference = await readOne("the conference on sale", () =>
-    db
-      .from("conference_instances")
-      .select("id, year, edition_code, name, end_date, status")
-      .in("status", SALES_OPEN_STATUSES as unknown as string[])
-      .order("start_date", { ascending: true })
-      .limit(1)
-      .maybeSingle()
-  );
+  // "which conference is selling right now". Shared with the profile mark.
+  const conference = await loadConferenceOnSale(db);
   if (!conference) notFound();
 
   // Which day, which rooms, when presentations run: one reader, shared with

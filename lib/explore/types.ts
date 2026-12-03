@@ -47,6 +47,8 @@ export interface CompoundFilters {
   hasCatalogue?: string;
   /** "true" when filtering to partners holding a booth at the current conference */
   exhibiting?: string;
+  /** "true" when filtering to partners taking part in Big Ideas Day */
+  bigIdeasDay?: string;
 }
 
 /** Human-readable labels for each lens */

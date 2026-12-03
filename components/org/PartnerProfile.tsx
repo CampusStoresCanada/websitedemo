@@ -32,7 +32,7 @@ import { VENDOR_CATEGORIES, CATEGORY_SUBCATEGORIES } from "@/lib/types/procureme
 import PartnerLinksSection from "@/components/org/PartnerLinksSection";
 import type { ResolvedPartnerLink, PartnerLink } from "@/lib/partner-links";
 import { CertificationBadges } from "@/components/ui/CertificationBadges";
-import { CERTIFICATIONS, CANCOLL_CERT, exhibitorCertification, newPartnerCertification } from "@/lib/certifications";
+import { CERTIFICATIONS, CANCOLL_CERT, bigIdeasDayCertification, exhibitorCertification, newPartnerCertification } from "@/lib/certifications";
 import { updateCertifications, updateCancollStatus } from "@/lib/actions/update-certifications";
 import { setContactHidden } from "@/lib/actions/user-management";
 import ContactEditModal from "@/components/org/ContactEditModal";
@@ -150,6 +150,8 @@ interface PartnerProfileProps {
   currentConferenceId: string | null;
   /** Booth(s) held for the current publicly-visible conference — drives the Exhibitor badge and the booth line under the logo. Public. */
   exhibitorStatus?: ExhibitorStatus | null;
+  /** The conference's name when this partner is taking part in its Big Ideas Day (getBigIdeasDayPartners) — drives the Big Ideas Day mark. Public. */
+  bigIdeasDayConference?: string | null;
   /** YYYY-MM-DD of first activation, when inside the 90-day new-partner window. */
   newPartnerJoinedOn?: string | null;
   /** Whether this org is within its admin-configured renewal window (renewal.reminder_days) — computed server-side, gates the Renew Now card. */
@@ -237,6 +239,7 @@ export default function PartnerProfile({
   buyableExtras,
   currentConferenceId,
   exhibitorStatus = null,
+  bigIdeasDayConference = null,
   newPartnerJoinedOn = null,
   sponsorTier,
   visibleLinks,
@@ -295,6 +298,8 @@ export default function PartnerProfile({
     ...(exhibitorStatus
       ? [exhibitorCertification(exhibitorStatus.boothNumbers, exhibitorStatus.conferenceName)]
       : []),
+    // Big Ideas Day follows the same list the Big Ideas Day page shows.
+    ...(bigIdeasDayConference ? [bigIdeasDayCertification(bigIdeasDayConference)] : []),
   ];
 
   // CANCOLL — optimistic local state (admin only)
@@ -1016,6 +1021,17 @@ export default function PartnerProfile({
                     >
                       <img src="/certifications/exhibitor-2027.svg" alt="" className="w-5 h-5 rounded-full" />
                       Exhibitor
+                      <span className="text-gray-400">auto</span>
+                    </span>
+                  )}
+                  {/* Big Ideas Day — same: it follows taking part, not a choice. */}
+                  {bigIdeasDayConference && (
+                    <span
+                      title="Automatic. Granted by taking part in Big Ideas Day. Not editable."
+                      className="flex items-center gap-2 rounded-full border border-dashed border-[#16345a]/40 bg-white px-3 py-1.5 text-xs font-medium text-[#16345a]"
+                    >
+                      <img src="/certifications/big-ideas-day-2027.svg" alt="" className="w-5 h-5 rounded-full" />
+                      Big Ideas Day Contributor
                       <span className="text-gray-400">auto</span>
                     </span>
                   )}

@@ -3,6 +3,7 @@ import { applyFieldMask, loadVisibilityConfig } from "@/lib/visibility/engine";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ifReadable, readList } from "@/lib/supabase/read";
 import { getExhibitorStatusByOrg, type ExhibitorStatus } from "@/lib/conference/exhibitor-status";
+import { getBigIdeasDayPartners } from "@/lib/conference/big-ideas-day";
 import type { TierIcon } from "@/lib/sponsorship/types";
 import { PUBLIC_LISTABLE_ORG_STATUSES } from "@/lib/membership/status";
 import { getViewerContext } from "@/lib/visibility/viewer";
@@ -29,6 +30,8 @@ export interface HomeMapOrg {
   sponsorTier?: SponsorTierInfo | null;
   /** Booth numbers held for the current publicly-visible conference — drives the directory's Exhibitor chip. Empty/absent = not exhibiting. */
   exhibitorBooths?: string[];
+  /** Taking part in Big Ideas Day at the conference on sale (getBigIdeasDayPartners) — drives the directory's Big Ideas Day chip and filter. Partners only. */
+  bigIdeasDay?: boolean;
   city: string | null;
   province: string | null;
   latitude: number | null;
@@ -659,7 +662,8 @@ function mergeOrgsWithBenchmarking(
   orgRecords: HomeOrgRecord[],
   benchByOrg: Map<string, BenchmarkingSlice>,
   sponsorByOrg?: Map<string, SponsorTierInfo>,
-  exhibitorByOrg?: Map<string, ExhibitorStatus>
+  exhibitorByOrg?: Map<string, ExhibitorStatus>,
+  bigIdeasDayOrgIds?: Set<string>
 ): HomeMapOrg[] {
   return orgRecords.map((org) => {
     const bench = benchByOrg.get(org.id);
@@ -667,6 +671,7 @@ function mergeOrgsWithBenchmarking(
       ...org,
       sponsorTier: sponsorByOrg?.get(org.id) ?? null,
       exhibitorBooths: exhibitorByOrg?.get(org.id)?.boothNumbers ?? [],
+      bigIdeasDay: bigIdeasDayOrgIds?.has(org.id) ?? false,
       enrollmentFte: bench?.enrollmentFte ?? null,
       posSystem: bench?.posSystem ?? null,
       servicesOffered: bench?.servicesOffered ?? null,
@@ -705,13 +710,20 @@ export async function getMembersPageData(): Promise<DirectoryPageData> {
 }
 
 export async function getPartnersPageData(): Promise<DirectoryPageData> {
-  const [result, sponsorByOrg, exhibitorByOrg] = await Promise.all([
+  const [result, sponsorByOrg, exhibitorByOrg, bigIdeasDay] = await Promise.all([
     fetchMapOrgsWithBenchmarking("Vendor Partner"),
     fetchSponsorTierByOrg(),
     getExhibitorStatusByOrg(),
+    getBigIdeasDayPartners(createAdminClient()),
   ]);
   return {
-    mapOrgs: mergeOrgsWithBenchmarking(result.orgRecords, result.benchByOrg, sponsorByOrg, exhibitorByOrg),
+    mapOrgs: mergeOrgsWithBenchmarking(
+      result.orgRecords,
+      result.benchByOrg,
+      sponsorByOrg,
+      exhibitorByOrg,
+      bigIdeasDay?.orgIds
+    ),
   };
 }
 

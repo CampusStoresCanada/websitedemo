@@ -744,6 +744,7 @@ export default function MapExplore({
     }
     if (compoundFilters.cancoll === "true") pool = pool.filter((o) => o.isCancollMember);
     if (compoundFilters.exhibiting === "true") pool = pool.filter((o) => (o.exhibitorBooths?.length ?? 0) > 0);
+    if (compoundFilters.bigIdeasDay === "true") pool = pool.filter((o) => o.bigIdeasDay);
 
     return { filteredOrgs: pool, highlightedIds: pool.map((o) => o.id) };
   }, [organizations, members, partners, lens, scaleFilter, checkedCategories, checkedSubcategories, posFilter, serviceFilter, mandateFilter, searchQuery, selectedOrg, compoundFilters, viewMode, semanticResults, discoveryFocus]);
@@ -1055,6 +1056,7 @@ export default function MapExplore({
               partnerCategoryCounts={partnerCategoryCounts}
               certificationCounts={certificationCounts}
               exhibitingCount={lensPartners.filter((o) => (o.exhibitorBooths?.length ?? 0) > 0).length}
+              bigIdeasDayCount={lensPartners.filter((o) => o.bigIdeasDay).length}
               canViewCancoll={canViewCancoll}
               checkedCategories={checkedCategories}
               setCheckedCategories={setCheckedCategories}
@@ -1157,7 +1159,7 @@ export default function MapExplore({
                 <p className="text-sm text-gray-600">
                   <span className="font-semibold text-gray-900">{partnersWithCategory}</span> categorized partners
                 </p>
-                {(checkedCategories.size > 0 || checkedSubcategories.size > 0 || compoundFilters.hasCatalogue || compoundFilters.exhibiting) && (
+                {(checkedCategories.size > 0 || checkedSubcategories.size > 0 || compoundFilters.hasCatalogue || compoundFilters.exhibiting || compoundFilters.bigIdeasDay) && (
                   <button
                     type="button"
                     onClick={() => { setCheckedCategories(new Set()); setCheckedSubcategories(new Set()); setCompoundFilters({}); }}
@@ -1245,7 +1247,8 @@ export default function MapExplore({
 
                 {/* Resources / presence filters */}
                 {(partners.some((o) => o.catalogueUrl) ||
-                  partners.some((o) => (o.exhibitorBooths?.length ?? 0) > 0)) && (
+                  partners.some((o) => (o.exhibitorBooths?.length ?? 0) > 0) ||
+                  partners.some((o) => o.bigIdeasDay)) && (
                   <div className="mt-3 pt-3 border-t border-gray-100">
                     <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider px-3 mb-1">Resources</p>
                     {partners.some((o) => o.catalogueUrl) && (
@@ -1280,12 +1283,31 @@ export default function MapExplore({
                         </span>
                       </label>
                     )}
+                    {/* Big Ideas Day — the same list the Big Ideas Day page shows. */}
+                    {partners.some((o) => o.bigIdeasDay) && (
+                      <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg hover:bg-gray-50 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={compoundFilters.bigIdeasDay === "true"}
+                          onChange={() => setCompoundFilters((f) => ({ ...f, bigIdeasDay: f.bigIdeasDay === "true" ? undefined : "true" }))}
+                          className="h-4 w-4 rounded border-gray-300 text-[#EE2A2E] focus:ring-[#EE2A2E] cursor-pointer"
+                        />
+                        <span className="flex items-center gap-1.5 text-sm text-gray-700">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src="/certifications/big-ideas-day-2027.svg" alt="" className="h-4 w-4 rounded-full" />
+                          Big Ideas Day
+                        </span>
+                        <span className="text-xs text-gray-400 tabular-nums ml-auto">
+                          {partners.filter((o) => o.bigIdeasDay).length}
+                        </span>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
 
               {/* Results */}
-              {(checkedCategories.size > 0 || checkedSubcategories.size > 0 || compoundFilters.hasCatalogue || compoundFilters.exhibiting) && (
+              {(checkedCategories.size > 0 || checkedSubcategories.size > 0 || compoundFilters.hasCatalogue || compoundFilters.exhibiting || compoundFilters.bigIdeasDay) && (
                 <div className="border-t border-gray-100">
                   <GroupSummary orgs={filteredOrgs} lens={lens} />
                   <OrgList orgs={filteredOrgs} onOrgClick={handleOrgClick} isMember={isMember} focus={discoveryFocus} />

@@ -113,6 +113,18 @@ export function newPartnerCertification(joinedOn: string): Certification {
   };
 }
 
+/**
+ * Derived from taking part in Big Ideas Day (getBigIdeasDayPartners), never
+ * stored, the same way Exhibitor follows the booth.
+ */
+export function bigIdeasDayCertification(conferenceName: string): Certification {
+  return {
+    name: "Big Ideas Day Contributor",
+    slug: "big-ideas-day-2027",
+    description: `Taking part in Big Ideas Day at ${conferenceName}.`,
+  };
+}
+
 export function exhibitorCertification(
   boothNumbers: string[],
   conferenceName: string

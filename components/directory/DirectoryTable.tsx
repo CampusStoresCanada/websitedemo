@@ -557,6 +557,20 @@ export default function DirectoryTable({
                                 {org.exhibitorBooths.join(", ")}
                               </span>
                             )}
+                            {/* Big Ideas Day — the same list the Big Ideas Day page shows. */}
+                            {org.bigIdeasDay && (
+                              <span
+                                title="Taking part in Big Ideas Day"
+                                className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#16345a]/25 bg-[#16345a]/[0.06] py-0.5 pl-0.5 pr-1.5 text-[10px] font-semibold text-[#16345a] whitespace-nowrap"
+                              >
+                                <img
+                                  src="/certifications/big-ideas-day-2027.svg"
+                                  alt=""
+                                  className="h-4 w-4 rounded-full"
+                                />
+                                Big Ideas Day
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>

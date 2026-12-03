@@ -1,6 +1,7 @@
 import { readOne } from "@/lib/supabase/read";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { parseOrgCategories } from "@/lib/publication/categories";
+import { SALES_OPEN_STATUSES } from "@/lib/constants/conference";
 
 /**
  * The shape of Big Ideas Day, read off the schedule: which day, which two
@@ -286,4 +287,57 @@ export async function loadPartnersInRoom(db: Db, conferenceId: string, sessionId
   consider(rateHolders, false);
   consider(boothHolders, true);
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The conference on sale: the one Big Ideas Day is read from. Earliest start
+ * among the conferences open for sale, the same resolution /conference-in-a-box
+ * and /org/[slug] use.
+ */
+export async function loadConferenceOnSale(db: Db) {
+  return readOne("the conference on sale", () =>
+    db
+      .from("conference_instances")
+      .select("id, year, edition_code, name, end_date, status")
+      .in("status", SALES_OPEN_STATUSES as unknown as string[])
+      .order("start_date", { ascending: true })
+      .limit(1)
+      .maybeSingle()
+  );
+}
+
+/**
+ * Who is taking part in Big Ideas Day, by organisation, for the partner
+ * profile's Big Ideas Day mark and the partners directory's filter and chip
+ * (Steve, 2026-12-03: partners who registered should show on their profile,
+ * and members should have a list other than the Big Ideas Day page).
+ *
+ * ⛔ Not a second answer. It IS loadPartnersInRoom, the list the public page
+ * shows under "Partners in the room", read against the same conference the
+ * page reads. A partner the page lists has the mark; one it does not, does not.
+ *
+ * Null when no conference is on sale, it has no Big Ideas Day, or the database
+ * did not answer: a profile does without its mark rather than fail.
+ */
+export async function getBigIdeasDayPartners(
+  db: Db
+): Promise<{ conferenceName: string; orgIds: Set<string> } | null> {
+  try {
+    const conference = await loadConferenceOnSale(db);
+    if (!conference) return null;
+    const session = await readOne("Big Ideas Day", () =>
+      db
+        .from("conference_entities")
+        .select("id")
+        .eq("conference_id", conference.id)
+        .eq("name", SESSION_NAME)
+        .maybeSingle()
+    );
+    if (!session) return null;
+    const partners = await loadPartnersInRoom(db, conference.id, session.id);
+    return { conferenceName: conference.name, orgIds: new Set(partners.map((p) => p.id)) };
+  } catch (err) {
+    console.warn("[big-ideas-day] partner list unavailable:", err instanceof Error ? err.message : err);
+    return null;
+  }
 }

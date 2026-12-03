@@ -29,6 +29,7 @@ import { getMemberSupplierData } from "@/lib/actions/member-suppliers";
 import type { SupplierData } from "@/lib/actions/member-suppliers";
 import { listEntitySeatsForOrg, type OrgEntitySeat } from "@/lib/actions/conference-entity-commerce";
 import { getExhibitorStatusForOrg, type ExhibitorStatus } from "@/lib/conference/exhibitor-status";
+import { getBigIdeasDayPartners } from "@/lib/conference/big-ideas-day";
 import { declaredSeatsToFill } from "@/lib/conference/seats";
 import { getNewPartnerJoinedOn } from "@/lib/membership/new-partner-spotlight";
 import { listConferenceOffers, type ConferenceOffer, type EntityKind } from "@/lib/actions/conference-entities";
@@ -325,6 +326,12 @@ export default async function OrgProfilePage({ params, searchParams }: PageProps
   // and already names who's in each booth. Its own status filter keeps a
   // draft conference's sales off the profile. See lib/conference/exhibitor-status.ts.
   const exhibitorStatus: ExhibitorStatus | null = await getExhibitorStatusForOrg(organization.id);
+  // Taking part in Big Ideas Day drives the partner's Big Ideas Day mark. Public
+  // for the same reason: the Big Ideas Day page already lists these partners,
+  // and this reads that same list. Partners only, as the list is.
+  const bigIdeasDay =
+    organization.type === "Vendor Partner" ? await getBigIdeasDayPartners(createAdminClient()) : null;
+  const bigIdeasDayConference = bigIdeasDay?.orgIds.has(organization.id) ? bigIdeasDay.conferenceName : null;
   // Derived "New Partner" badge — null unless they activated inside the window.
   const newPartnerJoinedOn = await getNewPartnerJoinedOn(organization.id);
 
@@ -738,6 +745,7 @@ export default async function OrgProfilePage({ params, searchParams }: PageProps
       buyableExtras={buyableExtras}
       currentConferenceId={currentConferenceId}
       exhibitorStatus={exhibitorStatus}
+      bigIdeasDayConference={bigIdeasDayConference}
       newPartnerJoinedOn={newPartnerJoinedOn}
       sponsorTier={sponsorTier}
       visibleLinks={visibleLinks}
