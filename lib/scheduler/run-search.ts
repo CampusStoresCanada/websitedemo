@@ -23,7 +23,7 @@ import {
   type RestartSpread,
 } from "./search";
 import { isBlackedOut } from "./blackout";
-import { validateScheduleConstraints } from "./constraints";
+import { DEFAULT_BOOTH_FLOOR_PCT, validateScheduleConstraints } from "./constraints";
 import { lateAdd } from "./late-add";
 import { describeTotals } from "./objective";
 import type {
@@ -113,6 +113,12 @@ export type SearchInputs = {
    * score distribution, not something to assume.
    */
   maxSwapTrials?: number;
+  /**
+   * Share of the median booth's buyers every booth is owed — see
+   * measureBoothFloor in ./constraints. Defaults to DEFAULT_BOOTH_FLOOR_PCT;
+   * 0 turns the floor off (reproduces a pre-2026-12-03 run).
+   */
+  boothFloorPct?: number;
 };
 
 export type SearchOutcome = {
@@ -131,6 +137,16 @@ export type SearchOutcome = {
   preferenceShare: number;
   preferenceWeight: number;
   rescueMoves: number;
+  /**
+   * Buyers the booth floor seated to lift thin companies. Non-zero means the
+   * search's best schedule left some company below its fair share.
+   */
+  floorMoves: number;
+  /**
+   * The floor this run measured booths against (0 = off). A late add measures
+   * and warns (EXHIBITOR_FLOOR) but never moves anyone to meet it.
+   */
+  boothFloorPct: number;
   /**
    * Present only on a late-add run.
    *
@@ -217,6 +233,7 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
     },
     seed: input.seed,
     maxSwapTrials: input.maxSwapTrials,
+    boothFloorPct: input.boothFloorPct,
   };
 
   /**
@@ -272,10 +289,7 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
         delegates: input.delegates,
         exhibitors: input.exhibitors,
         delegateTargetMeetings: targetsOnly.diagnostics.delegateTargetMeetings,
-        exhibitorTargetMeetings: Math.max(
-          1,
-          Math.floor(input.meetingSlots.length / Math.max(1, input.exhibitors.length))
-        ),
+        boothFloorPct: input.boothFloorPct,
         policy: input.policy,
       }),
       /**
@@ -296,8 +310,11 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
       mutualPreferences: after.mutualPreferences,
       preferenceShare: after.preferenceShare,
       preferenceWeight: after.preferenceWeight,
-      // Rescue is disabled in late-add scope, so this is zero by construction.
+      // Rescue and the floor are disabled in late-add scope, so both are zero
+      // by construction.
       rescueMoves: 0,
+      floorMoves: 0,
+      boothFloorPct: input.boothFloorPct ?? DEFAULT_BOOTH_FLOOR_PCT,
       scoreDistribution,
       lateAdd: {
         newlySeated: result.newlySeated,
@@ -344,11 +361,7 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
     delegates: input.delegates,
     exhibitors: input.exhibitors,
     delegateTargetMeetings: draw.diagnostics.delegateTargetMeetings,
-    // Same derivation generate.ts uses: the grid divided among the exhibitors.
-    exhibitorTargetMeetings: Math.max(
-      1,
-      Math.floor(input.meetingSlots.length / Math.max(1, input.exhibitors.length))
-    ),
+    boothFloorPct: input.boothFloorPct,
     policy: input.policy,
   });
 
@@ -367,6 +380,8 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
     preferenceShare: improved.after.preferenceShare,
     preferenceWeight: improved.after.preferenceWeight,
     rescueMoves: improved.movesApplied.rescue,
+    floorMoves: improved.movesApplied.floor,
+    boothFloorPct: input.boothFloorPct ?? DEFAULT_BOOTH_FLOOR_PCT,
     scoreDistribution,
   };
 }

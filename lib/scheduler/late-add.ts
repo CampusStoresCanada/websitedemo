@@ -85,7 +85,7 @@ export function lateAdd(
 ): LateAddResult {
   const result = optimizeSchedule(frozen, {
     ...context,
-    moves: { join: true, fill: true, split: false, swap: false, rescue: false },
+    moves: { join: true, fill: true, split: false, swap: false, rescue: false, floor: false },
   });
 
   assertFrozenSurvived(frozen, result.assignments);

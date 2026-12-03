@@ -141,7 +141,6 @@ export function generateSchedule(input: GenerateInput): SchedulerGenerateResult 
   const delegateTargetMeetings = Math.ceil(
     distinctMeetingTimes * input.policy.delegateCoveragePct
   );
-  const exhibitorTargetMeetings = Math.max(1, Math.floor(orderedSlots.length / Math.max(1, input.exhibitors.length)));
 
   const delegateMeetingCount = new Map<string, number>();
   const delegateSeenExhibitorOrg = new Map<string, Set<string>>();
@@ -355,7 +354,6 @@ export function generateSchedule(input: GenerateInput): SchedulerGenerateResult 
     delegates: input.delegates,
     exhibitors: input.exhibitors,
     delegateTargetMeetings,
-    exhibitorTargetMeetings,
     policy: input.policy,
   });
 

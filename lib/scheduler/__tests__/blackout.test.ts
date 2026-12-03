@@ -200,7 +200,6 @@ describe("validateScheduleConstraints reports both directions", () => {
       delegates: [delegate()],
       exhibitors: [exhibitor({ blackoutList: ["org-d1"] })],
       delegateTargetMeetings: 1,
-      exhibitorTargetMeetings: 1,
       policy,
     });
     const blackout = report.violations.filter((v) => v.code === "BLACKOUT");
@@ -230,7 +229,6 @@ describe("a delegate who refuses everyone is not a scheduling failure", () => {
       delegates: [d],
       exhibitors: [e],
       delegateTargetMeetings: 1,
-      exhibitorTargetMeetings: 1,
       policy,
     });
 
@@ -249,7 +247,6 @@ describe("a delegate who refuses everyone is not a scheduling failure", () => {
       delegates: [delegate()],
       exhibitors: [exhibitor()],
       delegateTargetMeetings: 1,
-      exhibitorTargetMeetings: 1,
       policy,
     });
     expect(report.violations.filter((v) => v.code === "DELEGATE_TARGET")).toHaveLength(1);
@@ -277,7 +274,6 @@ describe("a delegate who refuses everyone is not a scheduling failure", () => {
       delegates: [delegate()],
       exhibitors: [exhibitor()],
       delegateTargetMeetings: 10, // only ONE exhibitor exists
-      exhibitorTargetMeetings: 1,
       policy,
     });
     expect(report.violations.filter((v) => v.code === "DELEGATE_TARGET")).toHaveLength(0);
@@ -311,7 +307,6 @@ describe("per-person coverage catches what org coverage cannot", () => {
       delegates: sameOrgPair,
       exhibitors: [exhibitor()],
       delegateTargetMeetings: 1,
-      exhibitorTargetMeetings: 1,
       policy,
     });
   }
@@ -362,7 +357,6 @@ describe("per-person coverage catches what org coverage cannot", () => {
       ],
       exhibitors: [exhibitor()],
       delegateTargetMeetings: 1,
-      exhibitorTargetMeetings: 1,
       policy,
     });
 
@@ -401,7 +395,6 @@ describe("org coverage compares like with like", () => {
       delegates: threeOrgs,
       exhibitors: [exhibitor()],
       delegateTargetMeetings: 1,
-      exhibitorTargetMeetings: 1,
       policy: strict,
     });
   }

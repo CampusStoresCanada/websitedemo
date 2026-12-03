@@ -6,6 +6,7 @@ import {
   type ObjectiveResult,
 } from "./objective";
 import { breakTie, seededRandom } from "./tiebreak";
+import { DEFAULT_BOOTH_FLOOR_PCT, measureBoothFloor } from "./constraints";
 
 /**
  * Local search over legal schedules, maximizing the objective in ./objective.ts.
@@ -99,7 +100,20 @@ export type OptimizeContext = {
    * where there is spare room and reports honestly when there is none — see
    * lateAdd(). A latecomer with no seats is a conversation, not a bug.
    */
-  moves?: { split?: boolean; fill?: boolean; swap?: boolean; rescue?: boolean; join?: boolean };
+  moves?: {
+    split?: boolean;
+    fill?: boolean;
+    swap?: boolean;
+    rescue?: boolean;
+    join?: boolean;
+    /** The booth floor. DISTURBS, like rescue: it moves seated buyers. */
+    floor?: boolean;
+  };
+  /**
+   * Share of the median booth's buyers every booth is owed. Defaults to
+   * DEFAULT_BOOTH_FLOOR_PCT; 0 switches the floor off. See measureBoothFloor.
+   */
+  boothFloorPct?: number;
 };
 
 export type OptimizeResult = {
@@ -111,7 +125,15 @@ export type OptimizeResult = {
    * count means the objective's best schedule left somebody with no meetings at
    * all and we took score back off the table to fix it.
    */
-  movesApplied: { split: number; fill: number; swap: number; rescue: number; join: number };
+  movesApplied: {
+    split: number;
+    fill: number;
+    swap: number;
+    rescue: number;
+    join: number;
+    /** Buyers given to a booth below its floor. Like rescue, not an improvement. */
+    floor: number;
+  };
   passes: number;
 };
 
@@ -243,6 +265,7 @@ export function optimizeSchedule(
     fill: context.moves?.fill ?? true,
     swap: context.moves?.swap ?? true,
     rescue: context.moves?.rescue ?? true,
+    floor: context.moves?.floor ?? true,
     // OFF unless asked for — see the note on `moves`.
     join: context.moves?.join ?? false,
   };
@@ -292,7 +315,7 @@ export function optimizeSchedule(
   let current = cloneAssignments(seedAssignments);
   let currentValue = before.value;
 
-  const movesApplied = { split: 0, fill: 0, swap: 0, rescue: 0, join: 0 };
+  const movesApplied = { split: 0, fill: 0, swap: 0, rescue: 0, join: 0, floor: 0 };
   /**
    * ⛔ A BACKSTOP, NOT A BUDGET — and it was 12, which made it the operative rule.
    *
@@ -464,100 +487,115 @@ export function optimizeSchedule(
       breakTie(context.seed, left, right)
     );
 
-    for (const [exhibitorSeatId, exhibitor] of exhibitorOrder) {
+    fill: for (const [exhibitorSeatId, exhibitor] of exhibitorOrder) {
       const { busyAt, metOrgs } = indexSchedule(current, slotById);
       const suiteSlots = slotsBySuite.get(exhibitor.suiteId) ?? [];
       const occupied = new Set(
         current.filter((a) => a.exhibitorSeatId === exhibitorSeatId).map((a) => a.meetingSlotId)
       );
 
-      const emptySlot = suiteSlots.find((slot) => !occupied.has(slot.id));
-      if (!emptySlot) continue;
-
       /**
-       * ⛔ RANK BY WHAT THE MOVE IS WORTH, then break ties on the seed.
+       * ⛔ EVERY EMPTY SLOT, NOT THE FIRST ONE.
        *
-       * This sorted on `breakTie` ALONE and then sliced to meetingGroupMax —
-       * so when more delegates were eligible than would fit, WHO got the seat
-       * was decided by a hash and nothing else. The objective was consulted
-       * only afterwards, to accept or reject the finished move, by which point
-       * the choice of people had already been made blind.
+       * This was `suiteSlots.find(empty)`: the earliest empty slot, and only it.
+       * When that one slot could not seat a group (fewer than meetingGroupMin
+       * people free at that minute), FILL moved on to the next EXHIBITOR, so a
+       * booth whose first gap was unfillable could never be filled anywhere.
        *
-       * Two consequences, both measured:
-       *   - a delegate who stated a top choice was seated no more often than
-       *     anyone else. Four delegates, two seats, one asker: 5 of 8 seeds left
-       *     the asker out. That is the base rate — the preference term was in
-       *     the objective and unable to reach the decision.
-       *   - match quality was ignored in exactly the same way, which is the
-       *     larger version of the same bug: the one score source did not reach
-       *     the fill decision either.
-       *
-       * The accept-check below is still the real objective; this only decides
-       * who is CONSIDERED first, which is what the slice makes final. The org
-       * term is included per delegate as an approximation — the true objective
-       * counts it once per org in the room — so this is a ranking heuristic and
-       * deliberately not a second scorer. `breakTie` stays as the tiebreaker,
-       * because the score is coarse and ties are common.
+       * Measured on the first real-data dry run, 2026-12-03: Lago Apparel's
+       * first empty slot (09:30) had ONE eligible buyer, so its other eight empty
+       * slots, with 3 to 19 eligible buyers each, were never tried. Lago ended on
+       * 30 buyers while the median booth saw 59. Kotmo, Randmar and Ambassador
+       * were stuck behind the same 09:30 gap. Same family as the blind FILL
+       * found 2026-09-03: a choice made before the objective could see it.
        */
-      const fillValue = (delegateSeatId: string): number =>
-        pairValue(delegateSeatId, exhibitor.orgId);
+      const emptySlots = suiteSlots.filter((slot) => !occupied.has(slot.id));
+      for (const emptySlot of emptySlots) {
+        /**
+         * ⛔ RANK BY WHAT THE MOVE IS WORTH, then break ties on the seed.
+         *
+         * This sorted on `breakTie` ALONE and then sliced to meetingGroupMax —
+         * so when more delegates were eligible than would fit, WHO got the seat
+         * was decided by a hash and nothing else. The objective was consulted
+         * only afterwards, to accept or reject the finished move, by which point
+         * the choice of people had already been made blind.
+         *
+         * Two consequences, both measured:
+         *   - a delegate who stated a top choice was seated no more often than
+         *     anyone else. Four delegates, two seats, one asker: 5 of 8 seeds left
+         *     the asker out. That is the base rate — the preference term was in
+         *     the objective and unable to reach the decision.
+         *   - match quality was ignored in exactly the same way, which is the
+         *     larger version of the same bug: the one score source did not reach
+         *     the fill decision either.
+         *
+         * The accept-check below is still the real objective; this only decides
+         * who is CONSIDERED first, which is what the slice makes final. The org
+         * term is included per delegate as an approximation — the true objective
+         * counts it once per org in the room — so this is a ranking heuristic and
+         * deliberately not a second scorer. `breakTie` stays as the tiebreaker,
+         * because the score is coarse and ties are common.
+         */
+        const fillValue = (delegateSeatId: string): number =>
+          pairValue(delegateSeatId, exhibitor.orgId);
 
-      /**
-       * ⛔ NOBODY LEAVES WITH ZERO WHILE A SEAT IS FREE.
-       *
-       * Steve: "if that means one person ends up with 0 meetings I am going to
-       * get skewered by the board no matter how mathematically elegant that is."
-       * That is the floor, and it is not a tunable percentage — it is one, and
-       * it is categorical. He could not name a number ABOVE one, and correctly
-       * refused to guess; above one, the objective maximizes and that is fine.
-       *
-       * So this is a LEXICOGRAPHIC first key, not a weight added to the score: a
-       * delegate with no meetings at all outranks every delegate who already has
-       * one, however good the second pairing looks. Expressing it as a bonus
-       * would make it tunable, and a big enough score difference would quietly
-       * buy someone's entire conference.
-       *
-       * ⚠️ This gets us to non-zero WHERE THERE IS ROOM. It cannot rescue anyone
-       * once every slot is full, because FILL only fills empty slots and there is
-       * no move that displaces a seated delegate — see the missing relocate.
-       * PERSON_COVERAGE still reports whoever is left at zero.
-       */
-      const hasNoMeetings = (delegateSeatId: string): boolean =>
-        (metOrgs.get(delegateSeatId)?.size ?? 0) === 0;
+        /**
+         * ⛔ NOBODY LEAVES WITH ZERO WHILE A SEAT IS FREE.
+         *
+         * Steve: "if that means one person ends up with 0 meetings I am going to
+         * get skewered by the board no matter how mathematically elegant that is."
+         * That is the floor, and it is not a tunable percentage — it is one, and
+         * it is categorical. He could not name a number ABOVE one, and correctly
+         * refused to guess; above one, the objective maximizes and that is fine.
+         *
+         * So this is a LEXICOGRAPHIC first key, not a weight added to the score: a
+         * delegate with no meetings at all outranks every delegate who already has
+         * one, however good the second pairing looks. Expressing it as a bonus
+         * would make it tunable, and a big enough score difference would quietly
+         * buy someone's entire conference.
+         *
+         * ⚠️ This gets us to non-zero WHERE THERE IS ROOM. It cannot rescue anyone
+         * once every slot is full, because FILL only fills empty slots and there is
+         * no move that displaces a seated delegate — see the missing relocate.
+         * PERSON_COVERAGE still reports whoever is left at zero.
+         */
+        const hasNoMeetings = (delegateSeatId: string): boolean =>
+          (metOrgs.get(delegateSeatId)?.size ?? 0) === 0;
 
-      const eligible = [...context.delegateSeats.keys()]
-        .filter((delegateSeatId) => {
-          if (!context.mayMeet(delegateSeatId, exhibitorSeatId)) return false;
-          if (metOrgs.get(delegateSeatId)?.has(exhibitor.orgId)) return false;
-          if (busyAt.get(delegateSeatId)?.has(timeKey(emptySlot))) return false;
-          return true;
-        })
-        .sort(
-          (left, right) =>
-            Number(hasNoMeetings(right)) - Number(hasNoMeetings(left)) ||
-            fillValue(right) - fillValue(left) ||
-            breakTie(context.seed, left, right)
-        )
-        .slice(0, context.policy.meetingGroupMax);
+        const eligible = [...context.delegateSeats.keys()]
+          .filter((delegateSeatId) => {
+            if (!context.mayMeet(delegateSeatId, exhibitorSeatId)) return false;
+            if (metOrgs.get(delegateSeatId)?.has(exhibitor.orgId)) return false;
+            if (busyAt.get(delegateSeatId)?.has(timeKey(emptySlot))) return false;
+            return true;
+          })
+          .sort(
+            (left, right) =>
+              Number(hasNoMeetings(right)) - Number(hasNoMeetings(left)) ||
+              fillValue(right) - fillValue(left) ||
+              breakTie(context.seed, left, right)
+          )
+          .slice(0, context.policy.meetingGroupMax);
 
-      if (eligible.length < context.policy.meetingGroupMin) continue;
+        if (eligible.length < context.policy.meetingGroupMin) continue;
 
-      const next = cloneAssignments(current);
-      next.push({
-        meetingSlotId: emptySlot.id,
-        exhibitorSeatId,
-        exhibitorOrganizationId: exhibitor.orgId,
-        delegateSeatIds: eligible,
-        matchScoreKeys: [],
-      });
+        const next = cloneAssignments(current);
+        next.push({
+          meetingSlotId: emptySlot.id,
+          exhibitorSeatId,
+          exhibitorOrganizationId: exhibitor.orgId,
+          delegateSeatIds: eligible,
+          matchScoreKeys: [],
+        });
 
-      const nextValue = measure(next).value;
-      if (nextValue > currentValue) {
-        current = next;
-        currentValue = nextValue;
-        movesApplied.fill += 1;
-        improvedThisPass = true;
-        break;
+        const nextValue = measure(next).value;
+        if (nextValue > currentValue) {
+          current = next;
+          currentValue = nextValue;
+          movesApplied.fill += 1;
+          improvedThisPass = true;
+          break fill;
+        }
       }
     }
 
@@ -738,6 +776,230 @@ export function optimizeSchedule(
       if (!repaired) return;
     }
   };
+
+  /**
+   * ── BOOTH FLOOR ───────────────────────────────────────────────────────────
+   * NO BOOTH IS STARVED. The booth-side twin of RESCUE, and like it NOT an
+   * improvement move: it runs after the search and may lower the objective.
+   *
+   * The objective maximizes fit, so a booth whose match scores are weak loses
+   * buyers to booths whose scores are strong, and nothing pushed back. Measured
+   * on the first real-data dry run (2026-12-03): Lago Apparel met 30 buyers, the
+   * median booth 59, on the same package. Steve: "Yes, add a floor." What the
+   * floor IS lives in measureBoothFloor; this is only how it is reached.
+   *
+   * Moves, least disruptive first:
+   *   - seat a buyer who is FREE at that minute: in an under-full meeting of the
+   *     thin booth, or several of them in one of its empty slots. Nobody loses
+   *     anything; the buyer gains a meeting.
+   *   - MOVE a buyer who is busy at that minute in another company's meeting.
+   *     Their own count does not change, only which company they sit with. The
+   *     richest donor first, and only one with at least TWO more buyers than the
+   *     thin booth, out of a meeting that stays at or above meetingGroupMin.
+   *
+   * ⛔ WHY "TWO MORE", not "above the median". The median rule was the first
+   * draft and it cannot lift anything when the other booths sit AT the median:
+   * at 8, 8 and 0 buyers nobody is above 8, so the empty booth stays empty. A
+   * move from a company with at least two more buyers than the receiver always
+   * narrows the gap between them, so the spread strictly shrinks with every move
+   * and the pass cannot cycle. 8/8/0 settles at 5/6/5.
+   *
+   * ⚠️ The floor is RE-MEASURED after every move, median included, so the pass
+   * stops on exactly the test EXHIBITOR_FLOOR applies to the saved schedule. A
+   * median held from before the first move would let the two disagree.
+   *
+   * ⚠️ Ranking is a heuristic (pairValue), not the objective: the floor decides
+   * WHO goes WHERE among legal options, the way FILL ranks before it measures.
+   * There is no accept-check because the point is to make a move the objective
+   * would refuse.
+   */
+  const liftThinBooths = () => {
+    const pct = context.boothFloorPct ?? DEFAULT_BOOTH_FLOOR_PCT;
+    if (!(pct > 0)) return;
+
+    const seatsByOrg = new Map<string, Array<{ seatId: string; suiteId: string }>>();
+    for (const [seatId, seat] of context.exhibitorSeats) {
+      const list = seatsByOrg.get(seat.orgId) ?? [];
+      list.push({ seatId, suiteId: seat.suiteId });
+      seatsByOrg.set(seat.orgId, list);
+    }
+    const orgIds = [...seatsByOrg.keys()].sort((l, r) => breakTie(context.seed, l, r));
+    const delegateIds = [...context.delegateSeats.keys()];
+    const mayMeetOrg = (delegateSeatId: string, orgId: string) =>
+      (seatsByOrg.get(orgId) ?? []).some(({ seatId }) => context.mayMeet(delegateSeatId, seatId));
+    const floorOf = () =>
+      measureBoothFloor({
+        assignments: current,
+        exhibitorOrgIds: orgIds,
+        delegateSeatIds: delegateIds,
+        mayMeetOrg,
+        pct,
+      });
+
+    const { meetingGroupMin, meetingGroupMax } = context.policy;
+
+    // Each applied move seats at least one more buyer with a thin company, and
+    // a company can gain at most one per buyer, so this bounds the loop.
+    for (let guard = 0; guard < delegateIds.length * orgIds.length; guard += 1) {
+      const state = floorOf();
+      if (state.below.length === 0) return;
+
+      const { metOrgs } = indexSchedule(current, slotById);
+      /** Where each buyer sits at each minute, as an index into `current`. */
+      const seatedAt = new Map<string, Map<string, number>>();
+      current.forEach((assignment, index) => {
+        const slot = slotById.get(assignment.meetingSlotId);
+        if (!slot) return;
+        for (const delegateSeatId of assignment.delegateSeatIds) {
+          const at = seatedAt.get(delegateSeatId) ?? new Map<string, number>();
+          at.set(timeKey(slot), index);
+          seatedAt.set(delegateSeatId, at);
+        }
+      });
+
+      const deficit = (orgId: string) => {
+        const facts = state.byOrg.get(orgId);
+        return facts ? facts.floor - facts.met : 0;
+      };
+      const thin = [...state.below].sort(
+        (l, r) => deficit(r) - deficit(l) || breakTie(context.seed, l, r)
+      );
+
+      type Lift = {
+        next: ScheduleAssignment[];
+        displaced: number;
+        seated: number;
+        gain: number;
+        key: string;
+      };
+      let applied = false;
+
+      for (const orgId of thin) {
+        const thinMet = state.byOrg.get(orgId)?.met ?? 0;
+        let best: Lift | null = null;
+        const better = (a: Lift, b: Lift | null) =>
+          !b ||
+          a.displaced < b.displaced ||
+          (a.displaced === b.displaced &&
+            (a.seated > b.seated ||
+              (a.seated === b.seated &&
+                (a.gain > b.gain ||
+                  (a.gain === b.gain && breakTie(context.seed, a.key, b.key) < 0)))));
+
+        for (const { seatId, suiteId } of seatsByOrg.get(orgId) ?? []) {
+          for (const slot of slotsBySuite.get(suiteId) ?? []) {
+            const when = timeKey(slot);
+            const index = current.findIndex(
+              (a) => a.exhibitorSeatId === seatId && a.meetingSlotId === slot.id
+            );
+            const size = index >= 0 ? current[index].delegateSeatIds.length : 0;
+            const room = meetingGroupMax - size;
+            if (room <= 0) continue;
+
+            const free: string[] = [];
+            const movers: Array<{
+              delegateSeatId: string;
+              from: number;
+              donorMet: number;
+              gain: number;
+            }> = [];
+            for (const delegateSeatId of delegateIds) {
+              if (!context.mayMeet(delegateSeatId, seatId)) continue;
+              if (metOrgs.get(delegateSeatId)?.has(orgId)) continue;
+              const from = seatedAt.get(delegateSeatId)?.get(when);
+              if (from === undefined) {
+                free.push(delegateSeatId);
+                continue;
+              }
+              const donor = current[from];
+              if (donor.delegateSeatIds.length - 1 < meetingGroupMin) continue;
+              const donorMet = state.byOrg.get(donor.exhibitorOrganizationId)?.met ?? 0;
+              if (donorMet < thinMet + 2) continue;
+              movers.push({
+                delegateSeatId,
+                from,
+                donorMet,
+                gain:
+                  pairValue(delegateSeatId, orgId) -
+                  pairValue(delegateSeatId, donor.exhibitorOrganizationId),
+              });
+            }
+            // Lightest day first: a free buyer on 18 meetings, before one on 22
+            // who would lose their last gap. Then fit, then the seed.
+            const load = (id: string) => metOrgs.get(id)?.size ?? 0;
+            free.sort(
+              (l, r) =>
+                load(l) - load(r) ||
+                pairValue(r, orgId) - pairValue(l, orgId) ||
+                breakTie(context.seed, l, r)
+            );
+            movers.sort(
+              (l, r) =>
+                r.donorMet - l.donorMet ||
+                r.gain - l.gain ||
+                breakTie(context.seed, l.delegateSeatId, r.delegateSeatId)
+            );
+
+            // Free buyers first, as many as fit; movers only to reach a legal
+            // group, at most one out of any donor meeting.
+            const joining = free.slice(0, room);
+            const pulled: typeof movers = [];
+            const needed = Math.max(0, (index >= 0 ? 1 : meetingGroupMin) - joining.length);
+            const donorsUsed = new Set<number>();
+            for (const mover of movers) {
+              if (pulled.length >= Math.min(needed, room - joining.length)) break;
+              if (donorsUsed.has(mover.from)) continue;
+              donorsUsed.add(mover.from);
+              pulled.push(mover);
+            }
+            if (joining.length + pulled.length < (index >= 0 ? 1 : meetingGroupMin)) continue;
+
+            const next = cloneAssignments(current);
+            for (const mover of pulled) {
+              next[mover.from].delegateSeatIds = next[mover.from].delegateSeatIds.filter(
+                (id) => id !== mover.delegateSeatId
+              );
+            }
+            const arriving = [...joining, ...pulled.map((m) => m.delegateSeatId)];
+            if (index >= 0) {
+              next[index].delegateSeatIds = [...next[index].delegateSeatIds, ...arriving];
+            } else {
+              next.push({
+                meetingSlotId: slot.id,
+                exhibitorSeatId: seatId,
+                exhibitorOrganizationId: orgId,
+                delegateSeatIds: arriving,
+                matchScoreKeys: [],
+              });
+            }
+            const lift: Lift = {
+              next,
+              displaced: pulled.length,
+              seated: arriving.length,
+              gain:
+                joining.reduce((sum, id) => sum + pairValue(id, orgId), 0) +
+                pulled.reduce((sum, m) => sum + m.gain, 0),
+              key: `${seatId}:${slot.id}`,
+            };
+            if (better(lift, best)) best = lift;
+          }
+        }
+
+        if (best) {
+          current = best.next;
+          currentValue = measure(current).value;
+          movesApplied.floor += best.seated;
+          applied = true;
+          break;
+        }
+      }
+      // Every thin booth is as full as it can legally get — stop rather than
+      // spin. EXHIBITOR_FLOOR reports whoever is still short.
+      if (!applied) return;
+    }
+  };
+
+  if (allow.floor) liftThinBooths();
 
   // ⛔ Skipped in late-add mode: rescue reaches zero-meeting delegates by
   // BUMPING a seated one, and after the freeze that breaks the promise made

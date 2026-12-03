@@ -13,6 +13,8 @@ const FINDING_WORDS: Record<string, string> = {
   BLACKOUT: "Put someone in a meeting with an organization they refused",
   DUPLICATE_EXHIBITOR_ORG: "Gave someone two meetings with the same company",
   GROUP_BOUNDS: "Made a meeting larger or smaller than allowed",
+  EXHIBITOR_FLOOR: "Booths that met fewer buyers than their fair share",
+  // Retired 2026-12-03 (it could never clear); kept so runs saved before then still read.
   EXHIBITOR_TARGET: "Exhibitors below their target number of meetings",
   DELEGATE_TARGET: "Delegates below their target number of meetings",
   DELEGATE_SELF_EXCLUDED: "Delegates who refused every exhibitor, so had no one to meet",

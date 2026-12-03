@@ -91,7 +91,7 @@ export interface ConstraintViolation {
   code:
     | "GROUP_BOUNDS"
     | "DELEGATE_TARGET"
-    | "EXHIBITOR_TARGET"
+    | "EXHIBITOR_FLOOR"
     | "ORG_COVERAGE"
     | "BLACKOUT"
     | "DUPLICATE_EXHIBITOR_ORG"
@@ -113,7 +113,8 @@ export interface SchedulerDiagnosticReport {
   delegateTargetMeetings: number;
   totalAssignments: number;
   delegatesBelowTarget: string[];
-  exhibitorsBelowTarget: string[];
+  /** Seats of companies that met fewer buyers than the booth floor. */
+  exhibitorsBelowFloor: string[];
   orgCoveragePctAchieved: number;
   /**
    * Share of delegates who COULD meet someone and did — person grain.

@@ -13,7 +13,7 @@ import { loadConferenceMeetingGeometry } from "@/lib/conference/meeting-geometry
 import { buildSuiteOrgAssignmentsBySuiteId, pinSuiteExhibitors } from "@/lib/conference/suite-assignment";
 import { loadMeetingCandidates } from "@/lib/conference/meeting-candidates";
 import { lateAdd } from "@/lib/scheduler/late-add";
-import { validateScheduleConstraints } from "@/lib/scheduler/constraints";
+import { DEFAULT_BOOTH_FLOOR_PCT, validateScheduleConstraints } from "@/lib/scheduler/constraints";
 import { loadMeetingMatchScores, toSolverRecords } from "@/lib/conference/meeting-match-scores";
 import { optimizeSchedule } from "@/lib/scheduler/optimize";
 import { bestOfRestarts } from "@/lib/scheduler/search";
@@ -660,6 +660,8 @@ export async function createSchedulerDraftRun(
       distinctValues: number; winningSeed: number;
     } | null = null;
     let rescueMoves = 0;
+    /** Buyers the booth floor seated; zero on a late add, where it is off. */
+    let floorMoves = 0;
     /** The objective of the schedule actually saved, whichever scope produced it. */
     let objectiveAfter: { satisfiedPreferences: number; preferenceShare: number } | null = null;
     let lateAddSummary: SchedulerRunSummary["lateAdd"] | undefined;
@@ -722,12 +724,6 @@ export async function createSchedulerDraftRun(
         delegates: generateInput.delegates,
         exhibitors: generateInput.exhibitors,
         delegateTargetMeetings: generateResult.diagnostics.delegateTargetMeetings,
-        exhibitorTargetMeetings: Math.max(
-          1,
-          Math.floor(
-            generateInput.meetingSlots.length / Math.max(1, generateInput.exhibitors.length)
-          )
-        ),
         policy: generateInput.policy,
       });
 
@@ -781,10 +777,6 @@ export async function createSchedulerDraftRun(
         delegates: generateInput.delegates,
         exhibitors: generateInput.exhibitors,
         delegateTargetMeetings: search.best.result.draw.diagnostics.delegateTargetMeetings,
-        exhibitorTargetMeetings: Math.max(
-          1,
-          Math.floor(generateInput.meetingSlots.length / Math.max(1, generateInput.exhibitors.length))
-        ),
         policy: generateInput.policy,
       });
       restartSpread = {
@@ -796,6 +788,7 @@ export async function createSchedulerDraftRun(
         winningSeed: search.best.seed,
       };
       rescueMoves = optimized.movesApplied.rescue;
+      floorMoves = optimized.movesApplied.floor;
       objectiveAfter = {
         satisfiedPreferences: optimized.after.satisfiedPreferences,
         preferenceShare: optimized.after.preferenceShare,
@@ -892,6 +885,9 @@ export async function createSchedulerDraftRun(
             : null,
           /** Non-zero means the best schedule left someone with nothing. */
           rescue_moves: rescueMoves,
+          /** Non-zero means the best schedule left a company below its fair share. */
+          floor_moves: floorMoves,
+          booth_floor_pct: DEFAULT_BOOTH_FLOOR_PCT,
           score_distribution: {
             edges: scoreDistribution.count,
             distinct_values: scoreDistribution.distinct,
