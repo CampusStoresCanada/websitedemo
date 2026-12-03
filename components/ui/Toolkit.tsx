@@ -14,7 +14,7 @@ import { captureAndCreateSnapshot, shareInternally, searchMembersForShare, type 
 import { submitExplainRequest } from "@/lib/actions/explain-requests";
 import { detectPageContext } from "@/lib/utils/page-context";
 import { findElementBySelector, findElementByText } from "@/lib/utils/dom-highlight";
-import { exportOrgContacts, exportOrgInfo, exportEventICS, exportEventAttendees, canExportEventAttendees, exportMembersDirectory, exportPartnersDirectory, exportMemberBuyersCSV, exportPartnerMarketCSV, exportFullMemberDirectoryCSV } from "@/lib/actions/export-page";
+import { exportOrgContacts, exportOrgInfo, exportEventICS, exportEventAttendees, canExportEventAttendees, exportMembersDirectory, exportPartnersDirectory, exportMemberBuyersCSV, exportPartnerMarketCSV, exportFullMemberDirectoryCSV, exportConferenceDirectoryCSV, exportConferenceStoresCSV } from "@/lib/actions/export-page";
 import { checkNudgeCooldown, notifyMembersWithoutProcurement } from "@/lib/actions/partner-market";
 import { peekReviewToken, consumeReviewToken } from "@/lib/actions/content-change-tokens";
 import { approvePendingChange, rejectPendingChange } from "@/lib/actions/pending-content-changes";
@@ -2908,6 +2908,52 @@ function ExportModal({ pathname, onClose, isPartner = false, isCscAdmin = false,
     } else {
       options = [memberDirectoryOption];
     }
+  } else if (context.type === "conference_directory") {
+    /**
+     * "Current view" sends the page's own query string (search, chips, sort,
+     * Connected), which the directory keeps in the URL for exactly this. The
+     * server re-applies it with the same function the list uses. "All" is all
+     * VISIBLE exhibitors: the reader behind both is the one the page renders,
+     * so test orgs and contacts this person may not see never reach the file.
+     */
+    const { year, edition } = context;
+    const search = typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "";
+    options = [
+      {
+        label: "Current view",
+        description: search
+          ? "The exhibitors your search and filters are showing, in the same order"
+          : "Every exhibitor, as the list shows them now",
+        icon: "🔎",
+        action: () => run("Current view", () => exportConferenceDirectoryCSV(year, edition, search)),
+      },
+      {
+        label: "All exhibitors",
+        description: "Every exhibitor in the directory, ignoring your search and filters",
+        icon: "📋",
+        action: () => run("All exhibitors", () => exportConferenceDirectoryCSV(year, edition, null)),
+      },
+    ];
+  } else if (context.type === "conference_stores") {
+    // Same two choices as the exhibitor list, from the Stores tab's own reader.
+    const { year, edition } = context;
+    const search = typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "";
+    options = [
+      {
+        label: "Current view",
+        description: search
+          ? "The stores your search and filters are showing, one row per person"
+          : "Every store coming, one row per person",
+        icon: "🔎",
+        action: () => run("Current view", () => exportConferenceStoresCSV(year, edition, search)),
+      },
+      {
+        label: "All stores",
+        description: "Every store coming, ignoring your search and filters",
+        icon: "📋",
+        action: () => run("All stores", () => exportConferenceStoresCSV(year, edition, null)),
+      },
+    ];
   } else if (context.type === "partners_directory") {
     options = [
       {

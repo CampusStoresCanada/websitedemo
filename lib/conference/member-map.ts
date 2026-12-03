@@ -39,6 +39,7 @@ export type MappedThing = {
   h: number;
   rotation: number;
   /** Who is there, when the thing is held by an organisation. */
+  orgId: string | null;
   orgName: string | null;
   orgSlug: string | null;
   /** Carried so the map answers the same questions the directory does. */
@@ -173,6 +174,8 @@ export async function loadMemberMap(conferenceId: string): Promise<MemberMap> {
       kind: e.kind,
       x, y, w, h,
       rotation: num(a.rotation) ?? 0,
+      // Only when the org is one we show — a test org's booth stays anonymous.
+      orgId: org ? (orgIdByEntity.get(e.id) ?? null) : null,
       orgName: org?.name ?? null,
       orgSlug: org?.slug ?? null,
       orgDescription: org?.description ?? null,

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { getViewerContext } from "@/lib/visibility/viewer";
 import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
@@ -7,6 +6,11 @@ import { readOne } from "@/lib/supabase/read";
 import { loadMemberDirectory } from "@/lib/conference/member-directory";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import MemberDirectory from "@/components/conference/MemberDirectory";
+import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
+import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
+import { directoryViewFromRecord } from "@/lib/conference/member-directory-filter";
+import { loginWithNext } from "@/lib/auth/login-redirect";
+import { getMyMeetingPreferences } from "@/lib/actions/conference-meeting-preferences";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +22,13 @@ export const dynamic = "force-dynamic";
  */
 export default async function ConferenceDirectoryPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ year: string; edition: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { year, edition } = await params;
+  const query = await searchParams;
   const viewer = await getViewerContext();
   const canPreviewUnpublished =
     viewer.viewerLevel === "admin" ||
@@ -51,7 +58,26 @@ export default async function ConferenceDirectoryPage({
     );
   }
 
-  const { listings, departments } = await loadMemberDirectory(conference.id);
+  // Contacts and meeting picks are the viewer's own, so the viewer goes in.
+  const { listings, departments } = await loadMemberDirectory(conference.id, viewer);
+  const initialView = directoryViewFromRecord(query);
+
+  /**
+   * The reader's own top 5, if they are registered — the same read /me makes,
+   * so the card button and the /me picker are one list. Anyone else (not
+   * signed in, not registered, CSC staff on neither side) gets no button.
+   */
+  const prefs = viewer.userId ? await getMyMeetingPreferences(conference.id) : null;
+  const topFive =
+    prefs?.success && prefs.data
+      ? {
+          conferenceId: conference.id,
+          chosen: prefs.data.chosenOrgIds,
+          // Only the other side, only who is coming: the picker's own roster.
+          pickable: prefs.data.present.map((o) => o.id),
+          limit: prefs.data.limit,
+        }
+      : null;
   const mapHref = `/conference/${conference.year}/${conference.edition_code}/map`;
 
   return (
@@ -60,16 +86,28 @@ export default async function ConferenceDirectoryPage({
         <DraftPreviewBanner status={conference.status} />
       )}
 
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-semibold text-gray-900">
-          {conference.name} — Exhibitors
-        </h1>
-        <Link href={mapHref} className="text-sm font-medium text-[#163D6D] hover:underline">
-          See map view &rarr;
-        </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold text-gray-900">{conference.name}</h1>
+        <ExhibitorViewSwitch
+          year={conference.year}
+          edition={conference.edition_code}
+          current="directory"
+          showStores={(await findExhibitingOrgId(viewer.viewerOrgIds, conference.id)) !== null}
+        />
       </div>
 
-      <MemberDirectory listings={listings} departments={departments} mapHref={mapHref} />
+      <MemberDirectory
+        listings={listings}
+        departments={departments}
+        mapHref={mapHref}
+        initialView={initialView}
+        topFive={topFive}
+        loginHref={
+          viewer.userId
+            ? null
+            : loginWithNext(`/conference/${conference.year}/${conference.edition_code}/directory`, query)
+        }
+      />
     </main>
   );
 }

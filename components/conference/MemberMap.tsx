@@ -26,21 +26,46 @@ import {
 const VIEW_W = 1000;
 const VIEW_H = 700;
 
+/**
+ * The exhibitor list's current view, carried onto the map.
+ *
+ * Pick Apparel and Connected Exhibitors in the list, switch to Map, and the
+ * same companies stay lit. Worked out on the server by the list's own
+ * applyDirectoryView, so the map can never disagree with the list about who
+ * is in the view.
+ */
+export type ListView = {
+  orgIds: string[];
+  /** "Apparel · Connected Exhibitors", for the banner. */
+  label: string;
+  /** Back to the list with the same view. */
+  listHref: string;
+};
+
 export default function MemberMap({
   surfaces,
   things,
   initialQuery = "",
+  listView = null,
+  directoryHref,
 }: {
   surfaces: FloorPlanSurface[];
   things: MappedThing[];
   /** From the directory's "Find on map" — arrive already searching. */
   initialQuery?: string;
+  listView?: ListView | null;
+  /** The exhibitor list, for "See in list" on a selected company. */
+  directoryHref: string;
 }) {
   // The surface holding the incoming match, so a hand-off does not land on
   // floor 1 while the company is on floor 2.
   const initialSurface = (() => {
     const q = initialQuery.trim().toLowerCase();
-    if (!q) return surfaces[0]?.id ?? "";
+    if (!q) {
+      // Arriving with the list's view: open on the floor where it starts.
+      const fromList = listView ? things.find((t) => t.orgId && listView.orgIds.includes(t.orgId)) : null;
+      return fromList?.surfaceId ?? surfaces[0]?.id ?? "";
+    }
     const hit = things.find(
       (t) => t.label.toLowerCase().includes(q) || (t.orgName ?? "").toLowerCase().includes(q)
     );
@@ -48,6 +73,16 @@ export default function MemberMap({
   })();
   const [surfaceId, setSurfaceId] = useState(initialSurface);
   const [query, setQuery] = useState(initialQuery);
+  const [listActive, setListActive] = useState(listView !== null);
+
+  /** Stop showing the list's view: drop it from the URL too, so a reload agrees. */
+  const clearListView = () => {
+    setListActive(false);
+    setSelected(null);
+    const url = new URL(window.location.href);
+    for (const key of ["q", "dept", "sort", "connected"]) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state, "", url.toString());
+  };
 
   /**
    * Keep ?find= in step with the box, so a search can be shared, bookmarked,
@@ -85,11 +120,28 @@ export default function MemberMap({
   );
 
   const q = query.trim().toLowerCase();
+  const listOrgIds = useMemo(
+    () => new Set(listActive && listView ? listView.orgIds : []),
+    [listActive, listView]
+  );
+  /**
+   * Is anything being looked for? A typed search wins over the list's view:
+   * typing is the more recent, more specific question. Clearing the box hands
+   * the map back to the list's view rather than to nothing.
+   */
+  const usingList = q.length === 0 && listActive && listView !== null;
+  const looking = q.length > 0 || usingList;
   // One matcher for every surface — the map, the exhibitor list and the
   // partners page all ask the same question of the same rules.
   const matched = useMemo(() => {
     const q = query.trim();
-    if (!q) return [] as Array<MappedThing & { reason: MatchReason }>;
+    if (!q) {
+      if (!usingList) return [] as Array<MappedThing & { reason: MatchReason }>;
+      // The list already decided who is in the view; nothing to explain.
+      return things
+        .filter((t) => t.orgId !== null && listOrgIds.has(t.orgId))
+        .map((t) => ({ ...t, reason: "name" as MatchReason }));
+    }
     const out: Array<MappedThing & { reason: MatchReason }> = [];
     for (const t of things) {
       const reason = explainMatch(
@@ -106,13 +158,13 @@ export default function MemberMap({
       if (reason) out.push({ ...t, reason });
     }
     return out;
-  }, [things, query]);
+  }, [things, query, usingList, listOrgIds]);
   const matches = useMemo(() => new Set(matched.map((t) => t.entityId)), [matched]);
 
   // A hit on another floor is the most useful thing to say when the map looks
   // empty — otherwise someone concludes the company isn't at the show.
   const elsewhere = useMemo(() => {
-    if (!q) return [];
+    if (!looking) return [];
     return surfaces
       .filter((s) => s.id !== surface?.id)
       .map((s) => ({
@@ -120,7 +172,7 @@ export default function MemberMap({
         count: matched.filter((t) => t.surfaceId === s.id).length,
       }))
       .filter((r) => r.count > 0);
-  }, [surfaces, matched, surface?.id, q]);
+  }, [surfaces, matched, surface?.id, looking]);
 
   const hereMatches = useMemo(
     () => matched.filter((t) => t.surfaceId === surface?.id),
@@ -362,7 +414,21 @@ export default function MemberMap({
         </div>
       )}
 
-      {q && (
+      {usingList && listView && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#163D6D]/20 bg-[#163D6D]/5 px-3 py-2 text-sm">
+          <span className="text-gray-700">
+            From your list: <span className="font-medium text-gray-900">{listView.label}</span>
+          </span>
+          <Link href={listView.listHref} className="font-medium text-[#163D6D] hover:underline">
+            Back to list
+          </Link>
+          <button type="button" onClick={clearListView} className="font-medium text-gray-500 underline">
+            Show everyone
+          </button>
+        </div>
+      )}
+
+      {looking && (
         <div className="space-y-2">
           <p className="text-sm text-gray-600">
             {hereMatches.length > 0
@@ -462,7 +528,7 @@ export default function MemberMap({
             // numbers show through underneath ours — which is why the map went
             // back to numbers-on-numbers the moment anyone searched. Every fill
             // here stays opaque; quiet booths just go grey.
-            const muted = q.length > 0 && !isMatch;
+            const muted = looking && !isMatch;
             const isSelected = selectedIds.has(t.entityId);
             // Held booths carry the brand navy, matches the accent red, free
             // booths stay white. `onDark` keeps the label legible on whichever
@@ -547,13 +613,24 @@ export default function MemberMap({
               Close
             </button>
           </div>
-          {selected.orgSlug && (
-            <Link
-              href={`/org/${selected.orgSlug}`}
-              className="mt-2 inline-block text-sm font-medium text-[#163D6D] hover:underline"
-            >
-              See their profile &rarr;
-            </Link>
+          {selected.orgName && (
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {selected.orgSlug && (
+                <Link
+                  href={`/org/${selected.orgSlug}`}
+                  className="font-medium text-[#163D6D] hover:underline"
+                >
+                  See their profile &rarr;
+                </Link>
+              )}
+              {/* The way back: their card in the list, contacts and all. */}
+              <Link
+                href={`${directoryHref}?q=${encodeURIComponent(selected.orgName)}`}
+                className="font-medium text-[#163D6D] hover:underline"
+              >
+                See in list &rarr;
+              </Link>
+            </div>
           )}
         </div>
       ) : (

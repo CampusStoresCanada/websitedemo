@@ -8,6 +8,7 @@ import MyPendingChanges from "@/components/me/MyPendingChanges";
 import SelfEditModal, { type OrgEditData } from "@/components/me/SelfEditModal";
 import MyConferenceSection from "@/components/me/MyConferenceSection";
 import MyMeetingPreferencesSection from "@/components/me/MyMeetingPreferencesSection";
+import StoresAttendingSection from "@/components/me/StoresAttendingSection";
 import type { ProcurementInfo } from "@/lib/types/procurement";
 import { getMemberSupplierData, type SupplierData } from "@/lib/actions/member-suppliers";
 import { getPartnerMarketData, checkNudgeCooldown, type MarketData } from "@/lib/actions/partner-market";
@@ -312,6 +313,9 @@ export default async function MyAccountPage() {
           this page with a deadline attached. */}
       <MyConferenceSection />
       <MyMeetingPreferencesSection />
+      {/* The way into the Stores tab for someone at an exhibiting company who
+          is not registered (registered people have it in the section above). */}
+      <StoresAttendingSection />
 
       {/* ── Stats row ── */}
       <div className="grid grid-cols-3 gap-4">

@@ -8,6 +8,12 @@ import { getOrgPageViewerContext } from "@/lib/visibility/viewer";
 import { getOrganizationForViewer } from "@/lib/visibility/data";
 import { isVisibleTo } from "@/lib/contacts/visibility";
 import { parseOrgCategories } from "@/lib/publication/categories";
+import { getViewerContext } from "@/lib/visibility/viewer";
+import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
+import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
+import { loadMemberDirectory } from "@/lib/conference/member-directory";
+import { applyDirectoryView, parseDirectoryView } from "@/lib/conference/member-directory-filter";
+import { findExhibitingOrgId, loadStoresDirectory } from "@/lib/conference/stores-directory";
 
 /**
  * Export contacts for an org as CSV rows — exactly the contacts the caller can
@@ -683,6 +689,147 @@ export async function exportEventAttendees(slug: string): Promise<{
   const csv = [header, ...rows].map((row) => row.map(csvEscape).join(",")).join("\n");
   const filename = `attendees-${event.slug ?? event.id}.csv`;
   return { csv, filename };
+}
+
+// ── Conference exhibitor directory ──────────────────────────────────────────
+
+/**
+ * The exhibitor directory as CSV, from the toolkit's Export.
+ *
+ * `search` is the page's own query string: pass it for "Current view", null for
+ * "All exhibitors". Either way the rows come from loadMemberDirectory, the
+ * reader the page renders, so the file holds exactly what this person can see
+ * on screen: test orgs are already gone, and each contact has been through the
+ * field mask and their own directory choice. "All" means all VISIBLE, never
+ * everyone on file.
+ */
+export async function exportConferenceDirectoryCSV(
+  year: number,
+  edition: string,
+  search: string | null
+): Promise<{ csv?: string; filename?: string; error?: string }> {
+  const auth = await requireAuthenticated();
+  if (!auth.ok) return { error: "Not authenticated" };
+
+  const viewer = await getViewerContext();
+  const { data: conference } = await createAdminClient()
+    .from("conference_instances")
+    .select("id, year, edition_code, status")
+    .eq("year", year)
+    .eq("edition_code", edition)
+    .maybeSingle();
+
+  // The page's own gate: a conference nobody may see yet exports nothing.
+  const canPreviewUnpublished =
+    viewer.viewerLevel === "admin" ||
+    viewer.viewerLevel === "super_admin" ||
+    hasDraftPreviewAccess(viewer.viewerOrgIds);
+  const isPublicStatus =
+    !!conference &&
+    VISIBLE_CONFERENCE_STATUSES.includes(
+      conference.status as (typeof VISIBLE_CONFERENCE_STATUSES)[number]
+    );
+  if (!conference || (!isPublicStatus && !canPreviewUnpublished)) {
+    return { error: "Conference not found" };
+  }
+
+  const { listings } = await loadMemberDirectory(conference.id, viewer);
+  const rows = search === null
+    ? listings
+    : applyDirectoryView(listings, parseDirectoryView(new URLSearchParams(search)));
+  if (rows.length === 0) return { error: "Nothing to export in this view." };
+
+  const header = [
+    "Company", "Booths", "Connected Exhibitor", "In my top 5",
+    "Categories", "Contact names", "Contact emails", "Profile",
+  ];
+  // A spreadsheet cannot follow a relative link.
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca").replace(/\/$/, "");
+  const body = rows.map((l) => [
+    l.name,
+    l.booths.join(", "),
+    l.connected ? "Yes" : "",
+    l.picked ? "Yes" : "",
+    l.departments.join("; "),
+    l.contacts.map((c) => c.name).join("; "),
+    l.contacts.map((c) => c.email ?? "").filter(Boolean).join("; "),
+    l.slug ? `${appUrl}/org/${l.slug}` : "",
+  ]);
+
+  const csv = [header, ...body].map((r) => r.map(csvEscape).join(",")).join("\n");
+  const scope = search === null ? "all" : "view";
+  return { csv, filename: `exhibitors-${conference.year}-${scope}.csv` };
+}
+
+/**
+ * The Stores tab as CSV: one row per person, because that is the spreadsheet
+ * an exhibitor wants ("who do I look for"). A store with nobody nameable to
+ * this viewer still gets one row, so the file is also the list of stores.
+ *
+ * Same reader as the page (loadStoresDirectory), same gate (an exhibiting
+ * company), so the file holds exactly the names this person can see there.
+ */
+export async function exportConferenceStoresCSV(
+  year: number,
+  edition: string,
+  search: string | null
+): Promise<{ csv?: string; filename?: string; error?: string }> {
+  const auth = await requireAuthenticated();
+  if (!auth.ok) return { error: "Not authenticated" };
+
+  const viewer = await getViewerContext();
+  const { data: conference } = await createAdminClient()
+    .from("conference_instances")
+    .select("id, year, edition_code, status")
+    .eq("year", year)
+    .eq("edition_code", edition)
+    .maybeSingle();
+  const canPreviewUnpublished =
+    viewer.viewerLevel === "admin" ||
+    viewer.viewerLevel === "super_admin" ||
+    hasDraftPreviewAccess(viewer.viewerOrgIds);
+  const isPublicStatus =
+    !!conference &&
+    VISIBLE_CONFERENCE_STATUSES.includes(
+      conference.status as (typeof VISIBLE_CONFERENCE_STATUSES)[number]
+    );
+  if (!conference || (!isPublicStatus && !canPreviewUnpublished)) {
+    return { error: "Conference not found" };
+  }
+
+  const exhibitingOrgId = await findExhibitingOrgId(viewer.viewerOrgIds, conference.id);
+  if (!exhibitingOrgId) return { error: "The store list is for exhibitors." };
+
+  const { listings } = await loadStoresDirectory(conference.id, exhibitingOrgId, viewer);
+  const view = search === null ? null : parseDirectoryView(new URLSearchParams(search));
+  const rows = view ? applyDirectoryView(listings, view) : listings;
+  if (rows.length === 0) return { error: "Nothing to export in this view." };
+
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca").replace(/\/$/, "");
+  const header = [
+    "Institution", "Province", "Matches my market", "In my top 5",
+    "Person", "Title", "Buys my categories", "Not listed", "Profile",
+  ];
+  const body: string[][] = [];
+  for (const l of rows) {
+    const base = [l.name, l.departments.join(", "), l.inMarket ? "Yes" : "", l.picked ? "Yes" : ""];
+    const profile = l.slug ? `${appUrl}/org/${l.slug}` : "";
+    const unlisted = l.unlistedPeople > 0 ? String(l.unlistedPeople) : "";
+    if (l.contacts.length === 0) {
+      body.push([...base, "", "", "", unlisted, profile]);
+      continue;
+    }
+    l.contacts.forEach((c, i) => {
+      body.push([
+        ...base, c.name, c.title ?? "", (c.buys ?? []).join("; "),
+        // The count belongs to the store, so it rides on its first row only.
+        i === 0 ? unlisted : "", profile,
+      ]);
+    });
+  }
+
+  const csv = [header, ...body].map((r) => r.map(csvEscape).join(",")).join("\n");
+  return { csv, filename: `stores-${conference.year}-${search === null ? "all" : "view"}.csv` };
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

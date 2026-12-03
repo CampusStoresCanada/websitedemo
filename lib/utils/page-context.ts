@@ -8,6 +8,8 @@ export type PageContext =
   | { type: "event"; slug: string }
   | { type: "members_directory" }
   | { type: "partners_directory" }
+  | { type: "conference_directory"; year: number; edition: string }
+  | { type: "conference_stores"; year: number; edition: string }
   | { type: "unknown" };
 
 export function detectPageContext(pathname: string): PageContext {
@@ -16,6 +18,16 @@ export function detectPageContext(pathname: string): PageContext {
 
   const eventMatch = pathname.match(/^\/events\/([^/?#]+)/);
   if (eventMatch) return { type: "event", slug: eventMatch[1] };
+
+  const storesMatch = pathname.match(/^\/conference\/(\d+)\/([^/?#]+)\/stores\/?$/);
+  if (storesMatch) {
+    return { type: "conference_stores", year: Number(storesMatch[1]), edition: storesMatch[2] };
+  }
+
+  const exhibitorMatch = pathname.match(/^\/conference\/(\d+)\/([^/?#]+)\/directory\/?$/);
+  if (exhibitorMatch) {
+    return { type: "conference_directory", year: Number(exhibitorMatch[1]), edition: exhibitorMatch[2] };
+  }
 
   if (pathname === "/members" || pathname.startsWith("/members?")) return { type: "members_directory" };
   if (pathname === "/partners" || pathname.startsWith("/partners?")) return { type: "partners_directory" };

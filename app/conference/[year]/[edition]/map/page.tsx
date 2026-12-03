@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { getViewerContext } from "@/lib/visibility/viewer";
 import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
@@ -6,7 +5,17 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { readOne } from "@/lib/supabase/read";
 import { loadMemberMap } from "@/lib/conference/member-map";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
-import MemberMap from "@/components/conference/MemberMap";
+import MemberMap, { type ListView } from "@/components/conference/MemberMap";
+import { loadMemberDirectory } from "@/lib/conference/member-directory";
+import {
+  applyDirectoryView,
+  describeDirectoryView,
+  directoryViewFromRecord,
+  directoryViewToParams,
+  narrowsDirectory,
+} from "@/lib/conference/member-directory-filter";
+import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
+import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
 
 export const dynamic = "force-dynamic";
 
@@ -25,10 +34,11 @@ export default async function ConferenceMapPage({
   searchParams,
 }: {
   params: Promise<{ year: string; edition: string }>;
-  searchParams: Promise<{ find?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { year, edition } = await params;
-  const { find } = await searchParams;
+  const query = await searchParams;
+  const find = typeof query.find === "string" ? query.find : undefined;
   const viewer = await getViewerContext();
   const canPreviewUnpublished =
     viewer.viewerLevel === "admin" ||
@@ -59,6 +69,23 @@ export default async function ConferenceMapPage({
   }
 
   const { surfaces, things } = await loadMemberMap(conference.id);
+  const directoryHref = `/conference/${conference.year}/${conference.edition_code}/directory`;
+
+  /**
+   * The exhibitor list's view, if one came across with the switch. Resolved
+   * with the list's own loader and applyDirectoryView, with this viewer, so a
+   * search for a contact's name lights up the same companies it lists.
+   */
+  const view = directoryViewFromRecord(query);
+  let listView: ListView | null = null;
+  if (narrowsDirectory(view)) {
+    const { listings } = await loadMemberDirectory(conference.id, viewer);
+    listView = {
+      orgIds: applyDirectoryView(listings, view).map((l) => l.orgId),
+      label: describeDirectoryView(view),
+      listHref: `${directoryHref}?${directoryViewToParams(view).toString()}`,
+    };
+  }
 
   return (
     <main className="mx-auto max-w-3xl space-y-4 px-4 py-6">
@@ -66,17 +93,23 @@ export default async function ConferenceMapPage({
         <DraftPreviewBanner status={conference.status} />
       )}
 
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-semibold text-gray-900">{conference.name} — Map</h1>
-        <Link
-          href={`/conference/${conference.year}/${conference.edition_code}/directory`}
-          className="text-sm font-medium text-[#163D6D] hover:underline"
-        >
-          See list view &rarr;
-        </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold text-gray-900">{conference.name}</h1>
+        <ExhibitorViewSwitch
+          year={conference.year}
+          edition={conference.edition_code}
+          current="map"
+          showStores={(await findExhibitingOrgId(viewer.viewerOrgIds, conference.id)) !== null}
+        />
       </div>
 
-      <MemberMap surfaces={surfaces} things={things} initialQuery={find ?? ""} />
+      <MemberMap
+        surfaces={surfaces}
+        things={things}
+        initialQuery={find ?? ""}
+        listView={listView}
+        directoryHref={directoryHref}
+      />
     </main>
   );
 }

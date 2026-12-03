@@ -9,6 +9,8 @@ import { loadSeatHoldings } from "@/lib/conference/seats";
 import { isConferenceOnSale, type ConferenceStatus } from "@/lib/constants/conference";
 import { selfBuyableOffers, unassignedByEntity } from "@/lib/conference/self-purchase";
 import OfferCard from "@/components/conference/OfferCard";
+import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
+import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
 import AskCscBox from "@/components/me/AskCscBox";
 import MyShippingCard from "@/components/me/MyShippingCard";
 import { conferenceToday } from "@/lib/conference/desk-staff";
@@ -83,6 +85,8 @@ export default async function MyConferenceSection() {
       : null;
   const swap = swapState?.success ? swapState.data : null;
   const conference = person.conference_instances;
+  // Someone at an exhibiting company also gets the Stores tab.
+  const showStores = (await findExhibitingOrgId(auth.ctx.activeOrgIds, person.conference_id)) !== null;
 
   // ⚠️ Only while commerce is actually live. `announced` is public but nothing
   // is purchasable, and a storefront that takes money for a conference not yet
@@ -143,19 +147,20 @@ export default async function MyConferenceSection() {
 
   return (
     <section id="conference_checklist" className="scroll-mt-20 space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold text-gray-900">
           {conference?.name ?? "Conference"}
         </h2>
-        {/* The member map: who is in which booth, every floor. "Where is X?"
-            is the question people ask most once they are in the building. */}
+        {/* Who is on the floor: the map ("where is X?", the question people ask
+            most once they are in the building) and the exhibitor list ("who
+            sells lanyards?"). Always here, schedule or not: before meetings are
+            built this is the only way in from /me. */}
         {conference ? (
-          <Link
-            href={`/conference/${conference.year}/${conference.edition_code}/map`}
-            className="text-sm font-medium text-[#163D6D] hover:underline"
-          >
-            Map &rarr;
-          </Link>
+          <ExhibitorViewSwitch
+            year={conference.year}
+            edition={conference.edition_code}
+            showStores={showStores}
+          />
         ) : null}
         {/*
           The "Your schedule →" link is gone: it pointed at

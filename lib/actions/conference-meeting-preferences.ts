@@ -2,8 +2,8 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canManageOrganization, isGlobalAdmin, requireAuthenticated } from "@/lib/auth/guards";
-import { loadSeatHoldings } from "@/lib/conference/seats";
-import { CONTAINMENT_ROLE } from "@/lib/conference/inclusion";
+import { loadSeatHoldings, picksOwnMeetings } from "@/lib/conference/seats";
+import { loadOrgsWithMeetingSuites } from "@/lib/conference/meeting-suites";
 import { getProgramsConfig } from "@/lib/policy/engine";
 import {
   loadTopChoices,
@@ -155,31 +155,14 @@ export async function listOrgsPresent(
   if (orgIds.length === 0) return [];
 
   /**
-   * Who can hold meetings = who holds a booth that `includes` a suite. Derived
-   * from the graph rather than from a price or a product name, the same way the
-   * scheduler derives it (see lib/conference/inclusion.ts).
+   * Who can hold meetings = who holds a booth that `includes` a suite. The rule
+   * lives in lib/conference/meeting-suites.ts so the exhibitor directory's
+   * "Connected Exhibitor" label and this picker cannot disagree.
    */
-  const { data: suiteRefs } = await db
-    .from("conference_entity_refs")
-    .select("from_entity_id, to_entity_id, role")
-    .eq("conference_id", conferenceId)
-    .eq("role", CONTAINMENT_ROLE);
-  const { data: suiteEntities } = await db
-    .from("conference_entities")
-    .select("id")
-    .eq("conference_id", conferenceId)
-    .eq("kind", "suite");
-
-  const suiteIds = new Set((suiteEntities ?? []).map((e) => e.id as string));
-  const boothsWithSuites = new Set(
-    (suiteRefs ?? [])
-      .filter((r) => suiteIds.has(r.to_entity_id as string))
-      .map((r) => r.from_entity_id as string)
-  );
-  const orgsWithSuites = new Set(
-    (balances ?? [])
-      .filter((b) => boothsWithSuites.has(b.entity_id as string))
-      .map((b) => b.organization_id as string)
+  const orgsWithSuites = await loadOrgsWithMeetingSuites(
+    db,
+    conferenceId,
+    (balances ?? []) as Array<{ organization_id: string | null; entity_id: string | null }>
   );
 
   const { data: orgs } = await db
@@ -384,6 +367,19 @@ async function callerAsDelegate(conferenceId: string): Promise<
     .maybeSingle();
 
   if (!data) return { ok: false, error: "You are not registered for this conference." };
+
+  // ⛔ The Dec 2 rule, enforced here so every personal list obeys it: /me, the
+  // directory cards and anything later. An exhibitor's staff are in the
+  // meetings, but their company picks (saveTopChoices), and a pass with no
+  // meetings has nothing to pick for.
+  const { seats, entitiesById } = await loadSeatHoldings(db, {
+    conferenceId,
+    holderPersonId: data.id as string,
+  });
+  if (!seats.some((s) => picksOwnMeetings(s.entityId, entitiesById))) {
+    return { ok: false, error: "Your pass does not pick its own meetings." };
+  }
+
   return {
     ok: true,
     personId: data.id as string,
