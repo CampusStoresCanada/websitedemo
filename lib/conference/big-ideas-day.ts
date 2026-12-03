@@ -239,6 +239,11 @@ export type PartnerInRoom = { id: string; name: string; logoUrl: string | null }
  *      theirs already, but nothing said so: VitalSource and Kivuto held booths
  *      and were told that places were "by invitation".
  *
+ * ⛔ Only rates sold to partners (their `who` is the partner tier). Staff
+ * Registration admits to the session too, because staff work the day, and
+ * CANCOLL holds one for Lorraine: that listed CANCOLL as a partner in the room
+ * (Steve, 2026-12-03: "take it off"). A pass to work the room is not a place in it.
+ *
  * ⛔ Not every exhibitor. The floor is mostly apparel and gifts, and listing
  * forty of them under "Partners in the room" would bury the ones the day is for.
  *
@@ -256,7 +261,24 @@ export async function loadPartnersInRoom(db: Db, conferenceId: string, sessionId
     .eq("conference_id", conferenceId)
     .eq("role", "involved_in")
     .eq("to_entity_id", sessionId);
-  const admitting = [sessionId, ...(admittingRefs ?? []).map((r) => r.from_entity_id)];
+  const rateIds = (admittingRefs ?? []).map((r) => r.from_entity_id);
+  const { data: audienceRefs } = rateIds.length
+    ? await db
+        .from("conference_entity_refs")
+        .select("from_entity_id, audience:conference_entities!conference_entity_refs_to_entity_id_fkey(attributes)")
+        .eq("conference_id", conferenceId)
+        .eq("role", "who")
+        .in("from_entity_id", rateIds)
+    : { data: [] };
+  const partnerRates = new Set(
+    (audienceRefs ?? [])
+      .filter((r) => {
+        const a = Array.isArray(r.audience) ? r.audience[0] : r.audience;
+        return (a?.attributes as Record<string, unknown> | null)?.source_role === "partner";
+      })
+      .map((r) => r.from_entity_id)
+  );
+  const admitting = [sessionId, ...rateIds.filter((id) => partnerRates.has(id))];
 
   const orgFields = "organizations(id, name, type, is_test, logo_url, primary_category)";
   const [{ data: rateHolders }, { data: boothHolders }] = await Promise.all([
