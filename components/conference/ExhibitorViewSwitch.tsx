@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { withEmbed } from "@/lib/admin/nav";
 
 /**
  * Map | Exhibitors — the two ways to look at who is on the floor.
@@ -25,6 +26,7 @@ export default function ExhibitorViewSwitch({
   edition,
   current = null,
   showStores = false,
+  embedded = false,
 }: {
   year: number;
   edition: string;
@@ -35,6 +37,8 @@ export default function ExhibitorViewSwitch({
    * Decided by the page on the server; the stores page checks again.
    */
   showStores?: boolean;
+  /** Shown inside a Circle post (`?embed=1`): every tab stays in the frame. */
+  embedded?: boolean;
 }) {
   const router = useRouter();
   const base = `/conference/${year}/${edition}`;
@@ -49,12 +53,12 @@ export default function ExhibitorViewSwitch({
   const floor = (key: string | null) => key === "map" || key === "directory";
 
   const withView = (href: string, target: string) => {
-    if (!floor(current) || !floor(target)) return href;
+    if (!floor(current) || !floor(target)) return withEmbed(href, embedded);
     const from = new URLSearchParams(window.location.search);
     const to = new URLSearchParams();
     for (const [key, value] of from) if (VIEW_PARAMS.includes(key)) to.append(key, value);
     const qs = to.toString();
-    return qs ? `${href}?${qs}` : href;
+    return withEmbed(qs ? `${href}?${qs}` : href, embedded);
   };
 
   return (
@@ -64,7 +68,7 @@ export default function ExhibitorViewSwitch({
         return (
           <Link
             key={item.key}
-            href={item.href}
+            href={withEmbed(item.href, embedded)}
             aria-current={active ? "page" : undefined}
             onClick={(e) => {
               if (active || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;

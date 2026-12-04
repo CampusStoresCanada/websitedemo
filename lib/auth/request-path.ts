@@ -26,10 +26,27 @@ import { loginWithNext } from "@/lib/auth/login-redirect";
  */
 export const LAYOUT_GATED_PREFIXES = ["/admin", "/benchmarking/admin"] as const;
 
-/** True for a request whose gate cannot name its own path without the stamp. */
+/**
+ * The public pages that may be shown inside another site, a pinned Circle
+ * post, with no site header or footer (`?embed=1`, isEmbedded in
+ * lib/admin/nav). The root layout only learns the query through this stamp,
+ * so a page on this list is the whole change, and every other public page
+ * keeps its header and footer whatever its URL says.
+ *
+ * The conference's floor views: the map, the exhibitor list, and the stores
+ * list, the three tabs of ExhibitorViewSwitch.
+ */
+const EMBEDDABLE_PAGE = /^\/conference\/[^/]+\/[^/]+\/(map|directory|stores)\/?$/;
+
+/**
+ * True for a request whose layout needs the path or query: a gate that cannot
+ * name its own path without it, or an embeddable page asking to drop chrome.
+ */
 export function needsRequestPathStamp(pathname: string): boolean {
-  return LAYOUT_GATED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  return (
+    LAYOUT_GATED_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    ) || EMBEDDABLE_PAGE.test(pathname)
   );
 }
 

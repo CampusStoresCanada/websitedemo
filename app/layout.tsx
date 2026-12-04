@@ -84,9 +84,11 @@ export default async function RootLayout({
 
   const serverHasOnboarding = serverAuth.user != null && serverAuth.organizations.length > 0;
 
-  // A print sheet inside a War Room Preview (`?embed=1`): the sheet alone, no
-  // header, footer or toolkit. The search is only stamped on gated areas
-  // (proxy.ts), so this cannot strip chrome from a public page.
+  // `?embed=1`: the page alone, no header, footer or toolkit. A print sheet
+  // inside a War Room Preview, or the conference map pinned in a Circle post.
+  // The search is only stamped on gated areas and the conference floor views
+  // (needsRequestPathStamp in lib/auth/request-path.ts), so this cannot strip
+  // chrome from any other public page.
   if (isEmbedded((await headers()).get(REQUEST_SEARCH_HEADER) ?? "")) {
     return (
       <html lang="en">

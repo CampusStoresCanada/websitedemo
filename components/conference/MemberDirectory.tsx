@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import OrgLogo from "@/components/ui/OrgLogo";
+import { leaveFrameProps, withEmbed } from "@/lib/admin/nav";
 import { saveMyTopChoices, saveTopChoices } from "@/lib/actions/conference-meeting-preferences";
 import {
   applyDirectoryView,
@@ -38,6 +39,7 @@ export default function MemberDirectory({
   loginHref,
   topFive,
   variant = "exhibitors",
+  embedded = false,
 }: {
   listings: DirectoryListing[];
   departments: string[];
@@ -53,6 +55,11 @@ export default function MemberDirectory({
    * provinces plus "Matches my market", and its cards list who is coming.
    */
   variant?: "exhibitors" | "stores";
+  /**
+   * Shown inside a Circle post (`?embed=1`): the map stays in the frame,
+   * profiles and sign-in open in a new tab.
+   */
+  embedded?: boolean;
 }) {
   const signedIn = loginHref === null;
   const stores = variant === "stores";
@@ -281,7 +288,7 @@ export default function MemberDirectory({
                   </p>
                   <p className="text-gray-600">
                     {listing.slug ? (
-                      <Link href={`/org/${listing.slug}`} className="font-medium text-[#163D6D] hover:underline">
+                      <Link href={`/org/${listing.slug}`} {...leaveFrameProps(embedded)} className="font-medium text-[#163D6D] hover:underline">
                         {listing.name}
                       </Link>
                     ) : (
@@ -325,7 +332,7 @@ export default function MemberDirectory({
                           <span key={b}>
                             {i > 0 ? ", " : ""}
                             {/* The number IS the way to the floor: tap it, see the booth. */}
-                            <Link href={`${mapHref}?find=${encodeURIComponent(b)}`} className="hover:underline">
+                            <Link href={withEmbed(`${mapHref}?find=${encodeURIComponent(b)}`, embedded)} className="hover:underline">
                               {b}
                             </Link>
                           </span>
@@ -389,7 +396,7 @@ export default function MemberDirectory({
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
                     {topFiveFor(l)}
                     {l.slug && (
-                      <Link href={`/org/${l.slug}`} className="font-medium text-[#163D6D] hover:underline">
+                      <Link href={`/org/${l.slug}`} {...leaveFrameProps(embedded)} className="font-medium text-[#163D6D] hover:underline">
                         Profile
                       </Link>
                     )}
@@ -397,7 +404,7 @@ export default function MemberDirectory({
                       // Straight to the map with the search already filled in —
                       // the reader's next move is almost always "where is that".
                       <Link
-                        href={`${mapHref}?find=${encodeURIComponent(l.name)}`}
+                        href={withEmbed(`${mapHref}?find=${encodeURIComponent(l.name)}`, embedded)}
                         className="font-medium text-[#163D6D] hover:underline"
                       >
                         Find on map
@@ -413,7 +420,7 @@ export default function MemberDirectory({
 
       {loginHref && (
         <p className="text-sm text-gray-500">
-          <Link href={loginHref} className="font-medium text-[#163D6D] hover:underline">
+          <Link href={loginHref} {...leaveFrameProps(embedded)} className="font-medium text-[#163D6D] hover:underline">
             Sign in
           </Link>{" "}
           to see who to contact at each company.

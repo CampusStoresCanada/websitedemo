@@ -369,6 +369,27 @@ export function isEmbedded(search: string): boolean {
 }
 
 /**
+ * The same link with `embed=1` added, for a link that should stay inside the
+ * frame (the map and its lists, pinned in a Circle post). Unchanged when the
+ * page is not embedded.
+ */
+export function withEmbed(href: string, embedded: boolean): string {
+  if (!embedded) return href;
+  const [path, query = ""] = href.split("?");
+  const params = new URLSearchParams(query);
+  params.set("embed", "1");
+  return `${path}?${params.toString()}`;
+}
+
+/**
+ * For a link that leaves the embedded page (a company profile, sign in): a new
+ * tab, so it does not load our whole site inside someone else's post.
+ */
+export function leaveFrameProps(embedded: boolean): { target?: "_blank"; rel?: string } {
+  return embedded ? { target: "_blank", rel: "noopener noreferrer" } : {};
+}
+
+/**
  * The conference id when the path is one of its desk pages
  * (/admin/conference/<id>/<desk page>[/...]), otherwise null.
  */

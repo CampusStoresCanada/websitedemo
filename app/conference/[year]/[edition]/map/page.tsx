@@ -16,6 +16,7 @@ import {
 } from "@/lib/conference/member-directory-filter";
 import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
 import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
+import { withEmbed } from "@/lib/admin/nav";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +40,9 @@ export default async function ConferenceMapPage({
   const { year, edition } = await params;
   const query = await searchParams;
   const find = typeof query.find === "string" ? query.find : undefined;
+  // Pinned in a Circle post: the root layout has already dropped the header
+  // and footer; this keeps every link that stays on the floor in the frame.
+  const embedded = query.embed === "1";
   const viewer = await getViewerContext();
   const canPreviewUnpublished =
     viewer.viewerLevel === "admin" ||
@@ -83,7 +87,7 @@ export default async function ConferenceMapPage({
     listView = {
       orgIds: applyDirectoryView(listings, view).map((l) => l.orgId),
       label: describeDirectoryView(view),
-      listHref: `${directoryHref}?${directoryViewToParams(view).toString()}`,
+      listHref: withEmbed(`${directoryHref}?${directoryViewToParams(view).toString()}`, embedded),
     };
   }
 
@@ -100,6 +104,7 @@ export default async function ConferenceMapPage({
           edition={conference.edition_code}
           current="map"
           showStores={(await findExhibitingOrgId(viewer.viewerOrgIds, conference.id)) !== null}
+          embedded={embedded}
         />
       </div>
 
@@ -109,6 +114,7 @@ export default async function ConferenceMapPage({
         initialQuery={find ?? ""}
         listView={listView}
         directoryHref={directoryHref}
+        embedded={embedded}
       />
     </main>
   );

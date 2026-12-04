@@ -10,6 +10,7 @@ import MemberDirectory from "@/components/conference/MemberDirectory";
 import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
 import { directoryViewFromRecord } from "@/lib/conference/member-directory-filter";
 import { loginWithNext } from "@/lib/auth/login-redirect";
+import { withEmbed } from "@/lib/admin/nav";
 import { getMeetingPreferences } from "@/lib/actions/conference-meeting-preferences";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,8 @@ export default async function ConferenceStoresPage({
 }) {
   const { year, edition } = await params;
   const query = await searchParams;
+  // Pinned in a Circle post: see the map page.
+  const embedded = query.embed === "1";
   const viewer = await getViewerContext();
   const path = `/conference/${year}/${edition}/stores`;
   if (!viewer.userId) redirect(loginWithNext(path, query));
@@ -64,7 +67,7 @@ export default async function ConferenceStoresPage({
   }
 
   const exhibitingOrgId = await findExhibitingOrgId(viewer.viewerOrgIds, conference.id);
-  if (!exhibitingOrgId) redirect(`/conference/${conference.year}/${conference.edition_code}/directory`);
+  if (!exhibitingOrgId) redirect(withEmbed(`/conference/${conference.year}/${conference.edition_code}/directory`, embedded));
 
   const { listings, departments } = await loadStoresDirectory(conference.id, exhibitingOrgId, viewer);
   const initialView = directoryViewFromRecord(query);
@@ -99,6 +102,7 @@ export default async function ConferenceStoresPage({
           edition={conference.edition_code}
           current="stores"
           showStores
+          embedded={embedded}
         />
       </div>
       <p className="text-sm text-gray-600">
@@ -114,6 +118,7 @@ export default async function ConferenceStoresPage({
         initialView={initialView}
         topFive={topFive}
         loginHref={null}
+        embedded={embedded}
       />
     </main>
   );

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { FloorPlanSurface } from "@/lib/conference/floor-surfaces";
 import type { MappedThing } from "@/lib/conference/member-map";
+import { leaveFrameProps, withEmbed } from "@/lib/admin/nav";
 import { explainMatch, type MatchReason } from "@/lib/explore/intent-search";
 import {
   boundsOf, fitView, frameRect, isDrag, isFitted, panBy, zoomAt, type ViewBox,
@@ -48,6 +49,7 @@ export default function MemberMap({
   initialQuery = "",
   listView = null,
   directoryHref,
+  embedded = false,
 }: {
   surfaces: FloorPlanSurface[];
   things: MappedThing[];
@@ -56,6 +58,11 @@ export default function MemberMap({
   listView?: ListView | null;
   /** The exhibitor list, for "See in list" on a selected company. */
   directoryHref: string;
+  /**
+   * Shown inside a Circle post (`?embed=1`): the list stays in the frame, a
+   * company profile opens in a new tab.
+   */
+  embedded?: boolean;
 }) {
   // The surface holding the incoming match, so a hand-off does not land on
   // floor 1 while the company is on floor 2.
@@ -618,6 +625,7 @@ export default function MemberMap({
               {selected.orgSlug && (
                 <Link
                   href={`/org/${selected.orgSlug}`}
+                  {...leaveFrameProps(embedded)}
                   className="font-medium text-[#163D6D] hover:underline"
                 >
                   See their profile &rarr;
@@ -625,7 +633,7 @@ export default function MemberMap({
               )}
               {/* The way back: their card in the list, contacts and all. */}
               <Link
-                href={`${directoryHref}?q=${encodeURIComponent(selected.orgName)}`}
+                href={withEmbed(`${directoryHref}?q=${encodeURIComponent(selected.orgName)}`, embedded)}
                 className="font-medium text-[#163D6D] hover:underline"
               >
                 See in list &rarr;

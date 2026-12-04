@@ -110,4 +110,23 @@ describe("needsRequestPathStamp", () => {
     expect(needsRequestPathStamp("/administration")).toBe(false);
     expect(needsRequestPathStamp("/admin-tools")).toBe(false);
   });
+
+  it("covers the conference floor views, so they can be embedded in Circle", () => {
+    expect(needsRequestPathStamp("/conference/2027/99/map")).toBe(true);
+    expect(needsRequestPathStamp("/conference/2027/99/directory")).toBe(true);
+    expect(needsRequestPathStamp("/conference/2027/99/stores")).toBe(true);
+  });
+
+  it("keeps every other conference page's header and footer", () => {
+    // The stamp is what lets ?embed=1 strip chrome, so these must stay off it.
+    for (const path of [
+      "/conference/2027/99",
+      "/conference/2027/99/cart",
+      "/conference/2027/99/floor-plan",
+      "/conference/2027/99/map/extra",
+      "/conference/2027/99/mapping",
+    ]) {
+      expect(needsRequestPathStamp(path)).toBe(false);
+    }
+  });
 });

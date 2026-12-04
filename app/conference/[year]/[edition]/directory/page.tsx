@@ -29,6 +29,8 @@ export default async function ConferenceDirectoryPage({
 }) {
   const { year, edition } = await params;
   const query = await searchParams;
+  // Pinned in a Circle post: see the map page.
+  const embedded = query.embed === "1";
   const viewer = await getViewerContext();
   const canPreviewUnpublished =
     viewer.viewerLevel === "admin" ||
@@ -93,6 +95,7 @@ export default async function ConferenceDirectoryPage({
           edition={conference.edition_code}
           current="directory"
           showStores={(await findExhibitingOrgId(viewer.viewerOrgIds, conference.id)) !== null}
+          embedded={embedded}
         />
       </div>
 
@@ -105,8 +108,14 @@ export default async function ConferenceDirectoryPage({
         loginHref={
           viewer.userId
             ? null
-            : loginWithNext(`/conference/${conference.year}/${conference.edition_code}/directory`, query)
+            : // Sign-in opens in its own tab when embedded, so it comes back to
+              // the full page there, not the header-less one.
+              loginWithNext(`/conference/${conference.year}/${conference.edition_code}/directory`, {
+                ...query,
+                embed: undefined,
+              })
         }
+        embedded={embedded}
       />
     </main>
   );
