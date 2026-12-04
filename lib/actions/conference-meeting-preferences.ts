@@ -207,7 +207,18 @@ export async function listOrgsPresent(
       takesMeetings: wantedLevel === "partner" ? orgsWithSuites.has(o.id as string) : true,
       showsMeetingCapability: wantedLevel === "partner",
     }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    /**
+     * Connected companies FIRST, then the rest, alphabetical within each.
+     *
+     * Sean Bell, 2026-12-04: the Connected vendors should be front and centre.
+     * The "No meetings" ones stay in the list on purpose (Steve: they are
+     * signal about who members want to meet, and next year's pitch), but a
+     * member scanning for Tuesday should not have to hunt through them. Stores
+     * all take meetings, so a vendor looking at stores still sees A to Z.
+     */
+    .sort(
+      (a, b) => Number(b.takesMeetings) - Number(a.takesMeetings) || a.name.localeCompare(b.name)
+    );
 }
 
 export async function getMeetingPreferences(
