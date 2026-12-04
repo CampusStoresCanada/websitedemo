@@ -90,8 +90,16 @@ export type PresentOrg = {
  * directory would let someone pick five companies who are not coming, and the
  * whole signal is "of the people who will be in the building".
  *
- * Seat holders come through loadSeatHoldings (the gated reader); booth holders
- * come from entity_balances, which is where a booth purchase is recorded.
+ * ⛔ PRESENT = A REGISTRATION OR A BOOTH, never "bought something on a
+ * conference order". Every purchase writes a balance and most write a seat, a
+ * membership renewal included, so counting any of them made a renewal look
+ * like attendance. Portables Plus, 2026-12-04: its booth was refunded in
+ * August, the renewal on the same order stayed, and it sat in every store's
+ * picks list for a conference it is not coming to (Shawn Davies caught it).
+ *
+ * Registrations come through loadSeatHoldings (the gated reader). Booths carry
+ * no seat rows, so booth holders come from entity_balances, which is where a
+ * booth purchase is recorded.
  */
 export async function listOrgsPresent(
   conferenceId: string,
@@ -139,16 +147,21 @@ export async function listOrgsPresent(
     .map((program) => program.orgTypeValue);
   if (wantedTypes.length === 0) return [];
 
-  const { seats } = await loadSeatHoldings(db, { conferenceId });
-  const { data: balances } = await db
-    .from("entity_balances")
-    .select("organization_id, entity_id")
-    .eq("conference_id", conferenceId);
+  const [{ seats }, { data: balances }, { data: booths, error: boothError }] = await Promise.all([
+    loadSeatHoldings(db, { conferenceId, entityKinds: ["registration"] }),
+    db.from("entity_balances").select("organization_id, entity_id").eq("conference_id", conferenceId),
+    db.from("conference_entities").select("id").eq("conference_id", conferenceId).eq("kind", "booth"),
+  ]);
+  // An empty booth list would silently drop every booth-only vendor.
+  if (boothError) throw new Error(boothError.message);
+  const boothIds = new Set(((booths ?? []) as Array<{ id: string }>).map((b) => b.id));
 
   const orgIds = [
     ...new Set([
       ...seats.map((s) => s.organizationId),
-      ...((balances ?? []).map((b) => b.organization_id as string | null) ?? []),
+      ...(balances ?? [])
+        .filter((b) => typeof b.entity_id === "string" && boothIds.has(b.entity_id))
+        .map((b) => b.organization_id as string | null),
     ]),
   ].filter((id): id is string => Boolean(id));
 
