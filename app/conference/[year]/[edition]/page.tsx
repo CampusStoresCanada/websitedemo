@@ -165,9 +165,13 @@ export default async function ConferenceEditionHubPage({
   let offers: Awaited<ReturnType<typeof listConferenceOffers>> | null = null;
   let floorPlan: ConferenceFloorPlan | null = null;
   let myCartOfferIds = new Set<string>();
+  // The delegate's map: the same one /map shows, on both delegate versions of
+  // this page (a signed-in member, and anyone on the Delegate tab), so a
+  // delegate can find a company from the conference page itself.
+  let delegateMap: Awaited<ReturnType<typeof loadMemberMap>> | null = null;
   if (knownOrg) {
     const canSeeMap = isGlobalAdminViewer || Boolean(partnerOrg);
-    const [offersResult, floorResult, cartRes] = await Promise.all([
+    const [offersResult, floorResult, cartRes, memberMap] = await Promise.all([
       listConferenceOffers(conference.id, knownOrg.id),
       canSeeMap ? getPublicConferenceFloorPlan(conference.id) : Promise.resolve(null),
       canSeeMap
@@ -179,10 +183,12 @@ export default async function ConferenceEditionHubPage({
             .not("offer_entity_id", "is", null)
             .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
         : Promise.resolve({ data: [] as Array<{ offer_entity_id: string | null }> }),
+      memberOrg ? loadMemberMap(conference.id) : Promise.resolve(null),
     ]);
     offers = offersResult;
     floorPlan = floorResult && "data" in floorResult && floorResult.data ? floorResult.data : null;
     myCartOfferIds = new Set((cartRes.data ?? []).map((r) => r.offer_entity_id).filter(Boolean) as string[]);
+    delegateMap = memberMap;
   }
 
   // Prospect vendor path — the real, already-built self-serve booth purchase
@@ -198,9 +204,6 @@ export default async function ConferenceEditionHubPage({
   // (ExhibitCheckoutForm) — exactly backwards, since that's the moment the
   // map matters most.
   let anonymousFloorPlan: ConferenceFloorPlan | null = null;
-  // The Delegate tab's map: the same one /map shows, so a member who has not
-  // signed in can find a company from the conference page itself.
-  let delegateMap: Awaited<ReturnType<typeof loadMemberMap>> | null = null;
   if (!knownOrg && !isGlobalAdminViewer) {
     const purchases = await readList("booth purchases", () =>
       db.from("entity_purchases").select("offer_entity_id").eq("conference_id", conference.id)
@@ -298,6 +301,21 @@ export default async function ConferenceEditionHubPage({
       </p>
     </Link>
   );
+  // Written once, shown on both delegate versions, so they can never differ.
+  const delegateMapSection = delegateMap && delegateMap.surfaces.length > 0 && (
+    <section className="max-w-3xl space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-lg font-semibold text-[#1A1A1A]">The trade show floor</h3>
+        <ExhibitorViewSwitch year={conference.year} edition={conference.edition_code} />
+      </div>
+      <MemberMap
+        surfaces={delegateMap.surfaces}
+        things={delegateMap.things}
+        initialQuery={find}
+        directoryHref={`/conference/${conference.year}/${conference.edition_code}/directory`}
+      />
+    </section>
+  );
   const footerLinks = viewer.viewerLevel !== "public" && (
     <div className="flex flex-wrap gap-4 border-t border-[#E5E5E5] pt-6 text-sm">
       <Link href={`/conference/${year}/${edition}/cart`} className="text-[#6B6B6B] hover:text-[#1A1A1A] hover:underline">
@@ -337,6 +355,7 @@ export default async function ConferenceEditionHubPage({
           <div className="max-w-6xl mx-auto space-y-8 px-6 py-12">
             {needsLegalBanner}
             {memberOrg && <TuesdayAudienceNote />}
+            {memberOrg && delegateMapSection}
             <section className="space-y-4">
               {partnerOrg && heldBooths.length > 0 ? (
                 <p className="text-sm text-[#6B6B6B]">
@@ -468,20 +487,7 @@ export default async function ConferenceEditionHubPage({
                       Sign in instead →
                     </Link>
                   </div>
-                  {delegateMap && delegateMap.surfaces.length > 0 && (
-                    <section className="max-w-3xl space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-lg font-semibold text-[#1A1A1A]">The trade show floor</h3>
-                        <ExhibitorViewSwitch year={conference.year} edition={conference.edition_code} />
-                      </div>
-                      <MemberMap
-                        surfaces={delegateMap.surfaces}
-                        things={delegateMap.things}
-                        initialQuery={find}
-                        directoryHref={`/conference/${conference.year}/${conference.edition_code}/directory`}
-                      />
-                    </section>
-                  )}
+                  {delegateMapSection}
                   {nonMemberDayPasses.length > 0 && (
                     <div>
                       <h3 className="text-lg font-semibold text-[#1A1A1A]">Attend without joining</h3>
