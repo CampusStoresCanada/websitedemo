@@ -35,6 +35,9 @@ import DayPassOfferCard from "@/components/conference/DayPassOfferCard";
 import OffersClient from "./offers/offers-client";
 import ExhibitCheckoutForm from "./exhibit/exhibit-checkout-form";
 import FloorPlanViewer from "./floor-plan/floor-plan-viewer";
+import MemberMap from "@/components/conference/MemberMap";
+import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
+import { loadMemberMap } from "@/lib/conference/member-map";
 
 export const metadata = { title: "Conference Hub" };
 
@@ -60,10 +63,16 @@ export const metadata = { title: "Conference Hub" };
  */
 export default async function ConferenceEditionHubPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ year: string; edition: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { year, edition } = await params;
+  // The map's own search, which it keeps in ?find= — so a reload of the
+  // Delegate tab lands on the same search, as it does on /map.
+  const findParam = (await searchParams).find;
+  const find = typeof findParam === "string" ? findParam : "";
   const viewer = await getViewerContext();
   const isGlobalAdminViewer = viewer.viewerLevel === "admin" || viewer.viewerLevel === "super_admin";
   const canPreviewUnpublished = isGlobalAdminViewer || hasDraftPreviewAccess(viewer.viewerOrgIds);
@@ -189,6 +198,9 @@ export default async function ConferenceEditionHubPage({
   // (ExhibitCheckoutForm) — exactly backwards, since that's the moment the
   // map matters most.
   let anonymousFloorPlan: ConferenceFloorPlan | null = null;
+  // The Delegate tab's map: the same one /map shows, so a member who has not
+  // signed in can find a company from the conference page itself.
+  let delegateMap: Awaited<ReturnType<typeof loadMemberMap>> | null = null;
   if (!knownOrg && !isGlobalAdminViewer) {
     const purchases = await readList("booth purchases", () =>
       db.from("entity_purchases").select("offer_entity_id").eq("conference_id", conference.id)
@@ -207,8 +219,12 @@ export default async function ConferenceEditionHubPage({
       .filter((b) => !claimedIds.has(b.id))
       .map((b) => ({ id: b.id, name: b.name, priceCents: b.price_cents ?? 0 }));
 
-    const floorResult = await getFloorPlanForVisitor(conference.id);
+    const [floorResult, memberMap] = await Promise.all([
+      getFloorPlanForVisitor(conference.id),
+      loadMemberMap(conference.id),
+    ]);
     anonymousFloorPlan = floorResult.success ? floorResult.data : null;
+    delegateMap = memberMap;
   }
 
   const CONNECTED_BOOTH_PRICE_CENTS = 600000;
@@ -452,6 +468,20 @@ export default async function ConferenceEditionHubPage({
                       Sign in instead →
                     </Link>
                   </div>
+                  {delegateMap && delegateMap.surfaces.length > 0 && (
+                    <section className="max-w-3xl space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-lg font-semibold text-[#1A1A1A]">The trade show floor</h3>
+                        <ExhibitorViewSwitch year={conference.year} edition={conference.edition_code} />
+                      </div>
+                      <MemberMap
+                        surfaces={delegateMap.surfaces}
+                        things={delegateMap.things}
+                        initialQuery={find}
+                        directoryHref={`/conference/${conference.year}/${conference.edition_code}/directory`}
+                      />
+                    </section>
+                  )}
                   {nonMemberDayPasses.length > 0 && (
                     <div>
                       <h3 className="text-lg font-semibold text-[#1A1A1A]">Attend without joining</h3>
