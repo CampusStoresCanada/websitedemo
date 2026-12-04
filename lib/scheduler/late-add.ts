@@ -85,7 +85,18 @@ export function lateAdd(
 ): LateAddResult {
   const result = optimizeSchedule(frozen, {
     ...context,
-    moves: { join: true, fill: true, split: false, swap: false, rescue: false, floor: false, retime: false },
+    moves: {
+      join: true,
+      fill: true,
+      split: false,
+      swap: false,
+      rescue: false,
+      floor: false,
+      retime: false,
+      // Both move buyers who were already told their day.
+      open: false,
+      finalFill: false,
+    },
   });
 
   assertFrozenSurvived(frozen, result.assignments);

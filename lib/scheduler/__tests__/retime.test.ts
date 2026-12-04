@@ -90,6 +90,9 @@ function context(overrides: Partial<OptimizeContext> & { colleagueWeight?: numbe
     },
     seed: 7,
     ...rest,
+    // Full booths first and the final fill would reshape this tiny day on
+    // their own; these tests are about RETIME alone.
+    moves: { open: false, finalFill: false, ...rest.moves },
   };
 }
 
@@ -171,7 +174,7 @@ describe("RETIME: colleagues into one meeting", () => {
       meeting("v2", "ex-v", ["y", "c1", "c2"]),
     ];
     const ctx = context();
-    const result = optimizeSchedule(free, { ...ctx, moves: { split: false, fill: false } });
+    const result = optimizeSchedule(free, { ...ctx, moves: { ...ctx.moves, split: false, fill: false } });
     expect(result.movesApplied.retime).toBe(1);
     expect(seatsOf(result.assignments, "v1", "ex-v")).toEqual(["b1", "x", "y"]);
     expect(seatsOf(result.assignments, "v2", "ex-v")).toEqual(["c1", "c2"]);
@@ -189,7 +192,7 @@ describe("RETIME: colleagues into one meeting", () => {
       delegateSeats: seats,
       objective: { ...context().objective, delegateSeats: seats },
       mayMeet: (d, ex) => !BLACKOUTS.has(`${d}|${ex}`) && !(ex === "ex-u" && d.startsWith("e")),
-      moves: { split: false },
+      moves: { ...context().moves, split: false },
     };
     const result = optimizeSchedule(
       [

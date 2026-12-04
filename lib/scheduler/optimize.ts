@@ -113,6 +113,18 @@ export type OptimizeContext = {
     floor?: boolean;
     /** Colleagues into one meeting. DISTURBS: it changes when a buyer meets whom. */
     retime?: boolean;
+    /**
+     * Full booths first: open a meeting in an empty booth time, taking buyers
+     * from groups of 3 or 4 at that minute. DISTURBS. On by default since
+     * 2026-12-04; off in late adds. See OPEN below.
+     */
+    open?: boolean;
+    /**
+     * The final fill: after the search, seat buyers in any open chair at a
+     * minute they are free. Changes who is in a meeting, so off in late adds.
+     * See fillOpenChairs.
+     */
+    finalFill?: boolean;
   };
   /**
    * Share of the median booth's buyers every booth is owed. Defaults to
@@ -140,6 +152,10 @@ export type OptimizeResult = {
     floor: number;
     /** Buyers moved into a colleague's meeting with the same company. */
     retime: number;
+    /** Meetings opened in an empty booth time. Like floor, not an improvement. */
+    open: number;
+    /** Buyers seated in an open chair by the final fill. */
+    finalFill: number;
   };
   passes: number;
 };
@@ -276,6 +292,9 @@ export function optimizeSchedule(
     retime: context.moves?.retime ?? true,
     // OFF unless asked for — see the note on `moves`.
     join: context.moves?.join ?? false,
+    // Full booths first (Steve, 2026-12-04: "Booths full is primary").
+    open: context.moves?.open ?? true,
+    finalFill: context.moves?.finalFill ?? true,
   };
 
   /**
@@ -323,7 +342,9 @@ export function optimizeSchedule(
   let current = cloneAssignments(seedAssignments);
   let currentValue = before.value;
 
-  const movesApplied = { split: 0, fill: 0, swap: 0, rescue: 0, join: 0, floor: 0, retime: 0 };
+  const movesApplied = {
+    split: 0, fill: 0, swap: 0, rescue: 0, join: 0, floor: 0, retime: 0, open: 0, finalFill: 0,
+  };
   /**
    * ⛔ A BACKSTOP, NOT A BUDGET — and it was 12, which made it the operative rule.
    *
@@ -858,6 +879,152 @@ export function optimizeSchedule(
     }
     if (retimed) continue;
 
+    // ── OPEN ─────────────────────────────────────────────────────────────────
+    /**
+     * FULL BOOTHS FIRST: put a meeting in an empty booth time, even when the
+     * score would refuse it. On by default; off in late adds (moves.open).
+     *
+     * Steve, 2026-12-04: "Booths full is primary, people want to be there next,
+     * everything else? Nice to have." The sold-out dry run (31 booths, 71
+     * buyers) left 115 of 713 booth times empty while buyers were 99% booked.
+     * Measured on that schedule: for 102 of the 115, two buyers at that same
+     * minute sat in a group of 3 or 4, had not met the company and had not said
+     * no to it. No move could seat them: FILL needs buyers FREE at that minute,
+     * SWAP keeps group sizes, SPLIT stays inside one booth.
+     *
+     * The move, for an empty booth time of company V at minute t:
+     *   - every buyer FREE at t who may meet V joins (they gain a meeting);
+     *   - then, only to reach meetingGroupMin, buyers sitting at t in another
+     *     company's meeting that stays at or above meetingGroupMin move to V.
+     *     Biggest groups first, then the buyer who loses least (pairValue, so
+     *     a granted pick is the last thing given up), then the seed.
+     * A moved buyer keeps the same number of meetings; only which company they
+     * sit with at t changes.
+     *
+     * ⛔ ENFORCED, NOT SCORED, like the booth floor: the point is to make a
+     * move the objective may refuse. Then the climb carries on, so SWAP and
+     * RETIME can repair fit around the new meeting. No move dissolves a meeting,
+     * so the count of filled booth times only rises and the loop ends.
+     *
+     * Thinnest company first (fewest distinct buyers), so opening a booth time
+     * also evens the spread between partners.
+     *
+     * ✅ MEASURED, sold-out dry run 2026-12-04 (31 booths, 71 buyers, today's
+     * picks, one converged search each), then made the default:
+     *
+     *                           without     with OPEN
+     *   booth times filled      597 (84%)   698 (98%)
+     *   score                   55,478      63,787
+     *   picks granted           113         111
+     *   seated with colleague   160         140
+     *   groups of 2 / 3 / 4     324/126/147 506/167/25
+     *
+     * The SCORE ROSE by 15%: the climb after each opened meeting finds better
+     * fits than the search could reach without it, which was stuck. The 15
+     * still empty are the second booth of a two-booth company, which runs out
+     * of buyers who have not met it.
+     */
+    if (allow.open) {
+      const { meetingGroupMin, meetingGroupMax } = context.policy;
+      const { metOrgs } = indexSchedule(current, slotById);
+      const seatedAt = new Map<string, Map<string, number>>();
+      const occupiedSlotIds = new Set<string>();
+      const buyersByOrg = new Map<string, Set<string>>();
+      current.forEach((assignment, index) => {
+        occupiedSlotIds.add(assignment.meetingSlotId);
+        const slot = slotById.get(assignment.meetingSlotId);
+        const met = buyersByOrg.get(assignment.exhibitorOrganizationId) ?? new Set<string>();
+        for (const delegateSeatId of assignment.delegateSeatIds) {
+          met.add(delegateSeatId);
+          if (!slot) continue;
+          const at = seatedAt.get(delegateSeatId) ?? new Map<string, number>();
+          at.set(timeKey(slot), index);
+          seatedAt.set(delegateSeatId, at);
+        }
+        buyersByOrg.set(assignment.exhibitorOrganizationId, met);
+      });
+      const load = (id: string) => metOrgs.get(id)?.size ?? 0;
+      const booths = [...context.exhibitorSeats.entries()].sort(
+        ([leftSeat, left], [rightSeat, right]) =>
+          (buyersByOrg.get(left.orgId)?.size ?? 0) - (buyersByOrg.get(right.orgId)?.size ?? 0) ||
+          breakTie(context.seed, leftSeat, rightSeat)
+      );
+
+      let opened = false;
+      open: for (const [exhibitorSeatId, booth] of booths) {
+        for (const slot of slotsBySuite.get(booth.suiteId) ?? []) {
+          if (occupiedSlotIds.has(slot.id)) continue;
+          const when = timeKey(slot);
+
+          const free: string[] = [];
+          const movers: Array<{ delegateSeatId: string; from: number; size: number; gain: number }> = [];
+          for (const delegateSeatId of context.delegateSeats.keys()) {
+            if (!context.mayMeet(delegateSeatId, exhibitorSeatId)) continue;
+            if (metOrgs.get(delegateSeatId)?.has(booth.orgId)) continue;
+            const from = seatedAt.get(delegateSeatId)?.get(when);
+            if (from === undefined) {
+              free.push(delegateSeatId);
+              continue;
+            }
+            const size = current[from].delegateSeatIds.length;
+            if (size - 1 < meetingGroupMin) continue;
+            movers.push({
+              delegateSeatId,
+              from,
+              size,
+              gain:
+                pairValue(delegateSeatId, booth.orgId) -
+                pairValue(delegateSeatId, current[from].exhibitorOrganizationId),
+            });
+          }
+          free.sort(
+            (l, r) =>
+              load(l) - load(r) ||
+              pairValue(r, booth.orgId) - pairValue(l, booth.orgId) ||
+              breakTie(context.seed, l, r)
+          );
+          movers.sort(
+            (l, r) =>
+              r.size - l.size ||
+              r.gain - l.gain ||
+              breakTie(context.seed, l.delegateSeatId, r.delegateSeatId)
+          );
+
+          const joining = free.slice(0, meetingGroupMax);
+          const pulled: typeof movers = [];
+          const remaining = new Map<number, number>();
+          for (const mover of movers) {
+            if (joining.length + pulled.length >= meetingGroupMin) break;
+            const left = remaining.get(mover.from) ?? mover.size;
+            if (left - 1 < meetingGroupMin) continue;
+            remaining.set(mover.from, left - 1);
+            pulled.push(mover);
+          }
+          if (joining.length + pulled.length < meetingGroupMin) continue;
+
+          const next = cloneAssignments(current);
+          for (const mover of pulled) {
+            next[mover.from].delegateSeatIds = next[mover.from].delegateSeatIds.filter(
+              (id) => id !== mover.delegateSeatId
+            );
+          }
+          next.push({
+            meetingSlotId: slot.id,
+            exhibitorSeatId,
+            exhibitorOrganizationId: booth.orgId,
+            delegateSeatIds: [...joining, ...pulled.map((m) => m.delegateSeatId)],
+            matchScoreKeys: [],
+          });
+          current = next;
+          currentValue = measure(current).value;
+          movesApplied.open += 1;
+          opened = true;
+          break open;
+        }
+      }
+      if (opened) continue;
+    }
+
     if (!improvedThisPass) break;
   }
 
@@ -1161,6 +1328,69 @@ export function optimizeSchedule(
   };
 
   if (allow.floor) liftThinBooths();
+
+  /**
+   * ── FINAL FILL ────────────────────────────────────────────────────────────
+   * EVERY OPEN CHAIR A FREE BUYER CAN TAKE, THEY GET. Runs after the search,
+   * like the floor, and is not scored.
+   *
+   * JOIN does the same thing inside the search, but it is off there and only
+   * ever accepts a seat that RAISES the score, so a chair whose fit is zero
+   * stays empty while a buyer sits idle at that minute. Measured on the
+   * sold-out dry run, 2026-12-04: this pass adds 14 to 15 seats and takes
+   * buyers at 23 meetings from 58-61 to 69 of 71, every buyer with no "no" at
+   * 23, and buyer time in meetings to 99.7%. The two left short are capped by
+   * their own "no" lists, not by the schedule.
+   *
+   * A buyer only ever GAINS a meeting here: nobody is moved, nothing is
+   * dissolved, and a meeting only grows to meetingGroupMax. Lightest day
+   * first, then the best fit, then the seed.
+   */
+  const fillOpenChairs = () => {
+    const { meetingGroupMax } = context.policy;
+    // Each round seats one buyer in one chair, and chairs are finite.
+    for (let guard = 0; guard < current.length * meetingGroupMax; guard += 1) {
+      const { busyAt, metOrgs } = indexSchedule(current, slotById);
+      const load = (id: string) => metOrgs.get(id)?.size ?? 0;
+      const buyers = [...context.delegateSeats.keys()].sort(
+        (l, r) => load(l) - load(r) || breakTie(context.seed, l, r)
+      );
+
+      let seated = false;
+      for (const delegateSeatId of buyers) {
+        let best: { index: number; value: number; key: string } | null = null;
+        for (let index = 0; index < current.length; index += 1) {
+          const assignment = current[index];
+          if (assignment.delegateSeatIds.length >= meetingGroupMax) continue;
+          const slot = slotById.get(assignment.meetingSlotId);
+          if (!slot) continue;
+          if (busyAt.get(delegateSeatId)?.has(timeKey(slot))) continue;
+          if (metOrgs.get(delegateSeatId)?.has(assignment.exhibitorOrganizationId)) continue;
+          if (!context.mayMeet(delegateSeatId, assignment.exhibitorSeatId)) continue;
+          const value = pairValue(delegateSeatId, assignment.exhibitorOrganizationId);
+          const key = `${assignment.meetingSlotId}:${assignment.exhibitorSeatId}`;
+          if (
+            !best ||
+            value > best.value ||
+            (value === best.value && breakTie(context.seed, key, best.key) < 0)
+          ) {
+            best = { index, value, key };
+          }
+        }
+        if (!best) continue;
+        const next = cloneAssignments(current);
+        next[best.index].delegateSeatIds.push(delegateSeatId);
+        current = next;
+        movesApplied.finalFill += 1;
+        seated = true;
+        break;
+      }
+      if (!seated) break;
+    }
+    currentValue = measure(current).value;
+  };
+
+  if (allow.finalFill) fillOpenChairs();
 
   // ⛔ Skipped in late-add mode: rescue reaches zero-meeting delegates by
   // BUMPING a seated one, and after the freeze that breaks the promise made

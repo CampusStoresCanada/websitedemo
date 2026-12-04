@@ -71,6 +71,9 @@ function context(params: {
     },
     seed: 7,
     boothFloorPct: params.boothFloorPct,
+    // Full booths first would fill the thin booth on its own; these tests are
+    // about the floor alone.
+    moves: { open: false, finalFill: false },
   };
 }
 
@@ -217,7 +220,17 @@ describe("the booth floor", () => {
       starved,
       {
         ...context({ slots, exhibitors, delegates: buyers(8), scoreFor: strongAndWeak }),
-        moves: { join: true, fill: true, split: false, swap: false, rescue: false, floor: false, retime: false },
+        moves: {
+          join: true,
+          fill: true,
+          split: false,
+          swap: false,
+          rescue: false,
+          floor: false,
+          retime: false,
+          open: false,
+          finalFill: false,
+        },
       }
     );
     expect(result.movesApplied.floor).toBe(0);

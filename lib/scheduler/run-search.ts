@@ -148,6 +148,10 @@ export type SearchOutcome = {
    * search's best schedule left some company below its fair share.
    */
   floorMoves: number;
+  /** Meetings opened in empty booth times: full booths first (optimize.ts, OPEN). */
+  openMoves?: number;
+  /** Buyers seated in an open chair after the search (optimize.ts, FINAL FILL). */
+  finalFillMoves?: number;
   /** People seated with a colleague from their own store. */
   colleaguesTogether: number;
   /** The colleague favour this run used, as a share of one pick (0 = off). */
@@ -394,6 +398,8 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
     preferenceWeight: improved.after.preferenceWeight,
     rescueMoves: improved.movesApplied.rescue,
     floorMoves: improved.movesApplied.floor,
+    openMoves: improved.movesApplied.open,
+    finalFillMoves: improved.movesApplied.finalFill,
     boothFloorPct: input.boothFloorPct ?? DEFAULT_BOOTH_FLOOR_PCT,
     colleaguesTogether: improved.after.colleaguesTogether,
     colleaguePct: input.colleaguePct ?? DEFAULT_COLLEAGUE_PCT,
