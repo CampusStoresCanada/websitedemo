@@ -63,7 +63,8 @@ export default async function MyMeetingPreferencesSection() {
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Who you want to meet</h2>
           <p className="mt-1 text-sm text-gray-600">
-            Pick up to {limit}. If we can make the meeting happen, we will.
+            Choose the people for your Tuesday meetings. Wednesday and Thursday are your
+            own to schedule. Pick up to {limit}. If we can make the meeting happen, we will.
           </p>
         </div>
 
@@ -79,8 +80,8 @@ export default async function MyMeetingPreferencesSection() {
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Who you would not meet</h2>
           <p className="mt-1 text-sm text-gray-600">
-            Tick anyone you would rather not sit down with. We won&apos;t schedule you
-            together.
+            Tick anyone you would rather not sit down with. We&apos;ll do our best to keep
+            you apart. The more you tick, the fewer meetings you may get.
           </p>
         </div>
 
