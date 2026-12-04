@@ -13,6 +13,8 @@
  *     --pref-pct N          how far up the score range a stated pick is worth (default 0.90)
  *     --booth-floor-pct N   each company's floor as a share of the median buyers per
  *                           company (default DEFAULT_BOOTH_FLOOR_PCT; 0 = off)
+ *     --colleague-pct N     one more person from a store already in the room, as a share
+ *                           of one granted pick (default DEFAULT_COLLEAGUE_PCT; 0 = off)
  *     --max-ms N            wall-clock backstop
  *     --max-draws N         draw-count backstop
  *     --restarts N          fixed count instead of convergence
@@ -94,7 +96,7 @@ async function main() {
   if (!conferenceId || conferenceId.startsWith("--")) {
     console.error(
       "usage: schedule-search.ts <conferenceId> [--patience N] [--swap-trials N] " +
-        "[--pref-pct N] [--booth-floor-pct N] [--no-ils] [--restarts N] [--persist]\n" +
+        "[--pref-pct N] [--booth-floor-pct N] [--colleague-pct N] [--no-ils] [--restarts N] [--persist]\n" +
         "  late add: --extend-active | --extend-run <runId> — extend a frozen " +
         "schedule instead of solving a new one\n" +
         "  --allow-unscored: solve with no promoted match run (arbitrary pairings)\n" +
@@ -372,6 +374,7 @@ async function main() {
     restarts,
     untilCold,
     boothFloorPct: arg("booth-floor-pct") !== null ? Number(arg("booth-floor-pct")) : undefined,
+    colleaguePct: arg("colleague-pct") !== null ? Number(arg("colleague-pct")) : undefined,
     onImprovement: ({ draw, value, elapsedMs }) =>
       console.log(`  draw ${draw}: new best ${value.toFixed(0)} (${(elapsedMs / 1000).toFixed(1)}s)`),
     /**
@@ -407,6 +410,8 @@ async function main() {
         rescueMoves: outcome.rescueMoves,
         floorMoves: outcome.floorMoves,
         boothFloorPct: outcome.boothFloorPct,
+        colleaguesTogether: outcome.colleaguesTogether,
+        colleaguePct: outcome.colleaguePct,
         scoreDistribution: outcome.scoreDistribution,
         status: outcome.diagnostics.status,
       },
@@ -481,6 +486,8 @@ async function main() {
         rescue_moves: outcome.rescueMoves,
         floor_moves: outcome.floorMoves,
         booth_floor_pct: outcome.boothFloorPct,
+        colleagues_together: outcome.colleaguesTogether,
+        colleague_pct: outcome.colleaguePct,
         score_distribution: outcome.scoreDistribution,
       },
     })

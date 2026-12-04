@@ -17,7 +17,7 @@ import { DEFAULT_BOOTH_FLOOR_PCT, validateScheduleConstraints } from "@/lib/sche
 import { loadMeetingMatchScores, toSolverRecords } from "@/lib/conference/meeting-match-scores";
 import { optimizeSchedule } from "@/lib/scheduler/optimize";
 import { bestOfRestarts } from "@/lib/scheduler/search";
-import { describeTotals } from "@/lib/scheduler/objective";
+import { DEFAULT_COLLEAGUE_PCT, describeTotals } from "@/lib/scheduler/objective";
 import { isBlackedOut } from "@/lib/scheduler/blackout";
 import type {
   DelegateProfile,
@@ -636,6 +636,8 @@ export async function createSchedulerDraftRun(
          * upper quartile", true whatever the scale underneath.
          */
         preferenceWeight: scoreDistribution.weight,
+        // Seating colleagues together: a share of one pick. See DEFAULT_COLLEAGUE_PCT.
+        colleagueWeight: scoreDistribution.weight * DEFAULT_COLLEAGUE_PCT,
       },
       seed: runSeed,
     };
@@ -663,7 +665,11 @@ export async function createSchedulerDraftRun(
     /** Buyers the booth floor seated; zero on a late add, where it is off. */
     let floorMoves = 0;
     /** The objective of the schedule actually saved, whichever scope produced it. */
-    let objectiveAfter: { satisfiedPreferences: number; preferenceShare: number } | null = null;
+    let objectiveAfter: {
+      satisfiedPreferences: number;
+      preferenceShare: number;
+      colleaguesTogether: number;
+    } | null = null;
     let lateAddSummary: SchedulerRunSummary["lateAdd"] | undefined;
     /** Pre-existing meetings keep the score ids the frozen run recorded. */
     const preservedScoreIds = new Map<string, string[]>();
@@ -730,6 +736,7 @@ export async function createSchedulerDraftRun(
       objectiveAfter = {
         satisfiedPreferences: result.objective.after.satisfiedPreferences,
         preferenceShare: result.objective.after.preferenceShare,
+        colleaguesTogether: result.objective.after.colleaguesTogether,
       };
       lateAddSummary = {
         newlySeated: result.newlySeated,
@@ -792,6 +799,7 @@ export async function createSchedulerDraftRun(
       objectiveAfter = {
         satisfiedPreferences: optimized.after.satisfiedPreferences,
         preferenceShare: optimized.after.preferenceShare,
+        colleaguesTogether: optimized.after.colleaguesTogether,
       };
     }
 
@@ -888,6 +896,7 @@ export async function createSchedulerDraftRun(
           /** Non-zero means the best schedule left a company below its fair share. */
           floor_moves: floorMoves,
           booth_floor_pct: DEFAULT_BOOTH_FLOOR_PCT,
+          colleague_pct: DEFAULT_COLLEAGUE_PCT,
           score_distribution: {
             edges: scoreDistribution.count,
             distinct_values: scoreDistribution.distinct,
@@ -898,6 +907,7 @@ export async function createSchedulerDraftRun(
           preference_weight: scoreDistribution.weight,
           satisfied_preferences: objectiveAfter?.satisfiedPreferences ?? null,
           preference_share: objectiveAfter?.preferenceShare ?? null,
+          colleagues_together: objectiveAfter?.colleaguesTogether ?? null,
         } as unknown as Json,
       })
       .eq("id", runRow.id)

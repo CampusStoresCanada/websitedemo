@@ -256,6 +256,48 @@ export function preferenceWeightFromTotals(totals: readonly number[]): number {
 export const DEFAULT_PREFERENCE_WEIGHT = 0;
 
 /**
+ * ⛔ COLLEAGUES TOGETHER: seating one more person from a store that is already
+ * in the room is worth this share of one granted pick.
+ *
+ * Steve, 2026-12-04: "let's try to fit more people from one institution into
+ * the same meeting" should get favour. Without it the score pushes colleagues
+ * APART. A store's facts (its fit with the company, its company-level pick)
+ * count once per meeting the store is in, so two colleagues in two meetings
+ * with the same company count them twice and in one meeting once. Measured on
+ * the converged run of the real roster, 2026-12-03: a company met the same
+ * store in two or more separate meetings 295 times, and only 47 of 534
+ * meetings held two people from one store. Of the 7 cases where colleagues had
+ * both asked for the same company, all 7 were split.
+ *
+ * A share of the pick weight, not a constant, for the reason W is: it survives
+ * a recalibration of the scores. Added OUTSIDE the occupancy product like a
+ * pick, because seating colleagues together is worth the same in a quiet booth
+ * as in a busy one.
+ *
+ * ⚠️ It pulls against occupancy. Every colleague who joins instead of meeting
+ * the company separately frees one of that company's slots, and the slot stays
+ * empty unless another buyer has time for it.
+ *
+ * ⛔ 0.5, MEASURED on the live roster, 2026-12-04 (71 buyers, 78 buyer picks,
+ * booth floor 0.9, one converged run each):
+ *
+ *   favour  seated with a colleague  store met separately  picks  companies
+ *   off     51                       289                   76/78  56/61/67
+ *   0.25    60                       287                   76/78  56/61/67
+ *   0.5     62                       288                   76/78  56/61/67
+ *   1.0     65                       288                   75/78  56/61/67
+ *
+ * 0.5 seats 11 more people with a colleague and costs nothing measured; 1.0
+ * costs a pick. ⛔ BUT THE SPLITS DO NOT MOVE: 289 → 288. Merging two colleagues
+ * who meet a company at different times means rearranging one buyer's day
+ * (trading their 9:30 and 2:00 between two companies), and no move in
+ * optimize.ts does that. SWAP trades people between meetings, which cannot help
+ * when the joiner already meets that company at another time. This term is
+ * what such a move would be judged by; on its own it only tips ties.
+ */
+export const DEFAULT_COLLEAGUE_PCT = 0.5;
+
+/**
  * (member contact, partner org) → person-grain refinement, 0 when not computed.
  *
  * Deliberately buyer↔COMPANY, not buyer↔rep: CSC does not staff a partner's
@@ -280,6 +322,12 @@ export type ObjectiveInput = {
   personPreferredFor?: PersonPreferenceLookup;
   /** From preferenceWeightFromTotals on the run being scheduled. */
   preferenceWeight?: number;
+  /**
+   * What each extra colleague in a meeting is worth: DEFAULT_COLLEAGUE_PCT (or
+   * the run's setting) × preferenceWeight. Omit for 0, the score before
+   * 2026-12-04.
+   */
+  colleagueWeight?: number;
 };
 
 export type ExhibitorTerm = {
@@ -300,6 +348,13 @@ export type ExhibitorTerm = {
   mutualPreferences: number;
   /** What the picks contributed. Separable from `value` so the ratio is visible. */
   preferenceValue: number;
+  /**
+   * People seated with a colleague from their own store: in each meeting, every
+   * person from a store beyond the first. Three from one store is 2.
+   */
+  colleaguesTogether: number;
+  /** What seating colleagues together contributed. */
+  colleagueValue: number;
   value: number;
 };
 
@@ -315,6 +370,7 @@ export function exhibitorTerm(params: {
   orgPreferredFor?: OrgPreferenceLookup;
   personPreferredFor?: PersonPreferenceLookup;
   preferenceWeight?: number;
+  colleagueWeight?: number;
 }): ExhibitorTerm {
   const mine = params.assignments.filter(
     (a) => a.exhibitorSeatId === params.exhibitorSeatId
@@ -323,11 +379,13 @@ export function exhibitorTerm(params: {
   let matchTotal = 0;
   let satisfiedPreferences = 0;
   let mutualPreferences = 0;
+  let colleaguesTogether = 0;
   for (const assignment of mine) {
     const orgsInTheRoom = new Set<string>();
     for (const delegateSeatId of assignment.delegateSeatIds) {
       const seat = params.delegateSeats.get(delegateSeatId);
       if (!seat) continue;
+      if (orgsInTheRoom.has(seat.orgId)) colleaguesTogether += 1;
       orgsInTheRoom.add(seat.orgId);
       // Person grain: additive, and absent means "not computed", so it adds 0.
       if (params.personTotalFor && seat.contactId) {
@@ -376,6 +434,7 @@ export function exhibitorTerm(params: {
   const occupancy = params.slotsAvailable > 0 ? slotsUsed / params.slotsAvailable : 0;
   const preferenceValue =
     (params.preferenceWeight ?? DEFAULT_PREFERENCE_WEIGHT) * satisfiedPreferences;
+  const colleagueValue = (params.colleagueWeight ?? 0) * colleaguesTogether;
 
   return {
     exhibitorSeatId: params.exhibitorSeatId,
@@ -386,6 +445,8 @@ export function exhibitorTerm(params: {
     satisfiedPreferences,
     mutualPreferences,
     preferenceValue,
+    colleaguesTogether,
+    colleagueValue,
     /**
      * ⛔ The preference term is ADDED OUTSIDE the occupancy product, on purpose.
      *
@@ -405,7 +466,7 @@ export function exhibitorTerm(params: {
      * Raised by the match session; the calibrated W above is what keeps it small
      * today, not any guard in this function.
      */
-    value: matchTotal * occupancy + preferenceValue,
+    value: matchTotal * occupancy + preferenceValue + colleagueValue,
   };
 }
 
@@ -431,6 +492,9 @@ export type ObjectiveResult = {
    * granting requests. Nobody has seen it on real data — there are no picks yet.
    */
   preferenceShare: number;
+  /** People seated with a colleague from their own store, across the schedule. */
+  colleaguesTogether: number;
+  colleagueWeight: number;
 };
 
 export function scoreSchedule(input: ObjectiveInput): ObjectiveResult {
@@ -453,6 +517,7 @@ export function scoreSchedule(input: ObjectiveInput): ObjectiveResult {
         orgPreferredFor: input.orgPreferredFor,
         personPreferredFor: input.personPreferredFor,
         preferenceWeight: input.preferenceWeight,
+        colleagueWeight: input.colleagueWeight,
       })
     );
   }
@@ -470,6 +535,8 @@ export function scoreSchedule(input: ObjectiveInput): ObjectiveResult {
     preferenceValue: preferenceTotal,
     preferenceWeight: input.preferenceWeight ?? DEFAULT_PREFERENCE_WEIGHT,
     preferenceShare: totalValue > 0 ? preferenceTotal / totalValue : 0,
+    colleaguesTogether: byExhibitor.reduce((sum, term) => sum + term.colleaguesTogether, 0),
+    colleagueWeight: input.colleagueWeight ?? 0,
     totalMeetings: input.assignments.length,
     totalPairings: input.assignments.reduce((sum, a) => sum + a.delegateSeatIds.length, 0),
   };

@@ -25,7 +25,7 @@ import {
 import { isBlackedOut } from "./blackout";
 import { DEFAULT_BOOTH_FLOOR_PCT, validateScheduleConstraints } from "./constraints";
 import { lateAdd } from "./late-add";
-import { describeTotals } from "./objective";
+import { DEFAULT_COLLEAGUE_PCT, describeTotals } from "./objective";
 import type {
   DelegateProfile,
   ExhibitorProfile,
@@ -119,6 +119,12 @@ export type SearchInputs = {
    * 0 turns the floor off (reproduces a pre-2026-12-03 run).
    */
   boothFloorPct?: number;
+  /**
+   * What seating one more person from a store already in the room is worth, as
+   * a share of one granted pick. Defaults to DEFAULT_COLLEAGUE_PCT; 0 turns the
+   * favour off (reproduces a run before 2026-12-04).
+   */
+  colleaguePct?: number;
 };
 
 export type SearchOutcome = {
@@ -142,6 +148,10 @@ export type SearchOutcome = {
    * search's best schedule left some company below its fair share.
    */
   floorMoves: number;
+  /** People seated with a colleague from their own store. */
+  colleaguesTogether: number;
+  /** The colleague favour this run used, as a share of one pick (0 = off). */
+  colleaguePct: number;
   /**
    * The floor this run measured booths against (0 = off). A late add measures
    * and warns (EXHIBITOR_FLOOR) but never moves anyone to meet it.
@@ -230,6 +240,7 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
       orgPreferredFor: input.orgPreferredFor,
       personPreferredFor: input.personPreferredFor,
       preferenceWeight: scoreDistribution.weight,
+      colleagueWeight: scoreDistribution.weight * (input.colleaguePct ?? DEFAULT_COLLEAGUE_PCT),
     },
     seed: input.seed,
     maxSwapTrials: input.maxSwapTrials,
@@ -315,6 +326,8 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
       rescueMoves: 0,
       floorMoves: 0,
       boothFloorPct: input.boothFloorPct ?? DEFAULT_BOOTH_FLOOR_PCT,
+      colleaguesTogether: after.colleaguesTogether,
+      colleaguePct: input.colleaguePct ?? DEFAULT_COLLEAGUE_PCT,
       scoreDistribution,
       lateAdd: {
         newlySeated: result.newlySeated,
@@ -382,6 +395,8 @@ export function runSchedulerSearch(input: SearchInputs): SearchOutcome {
     rescueMoves: improved.movesApplied.rescue,
     floorMoves: improved.movesApplied.floor,
     boothFloorPct: input.boothFloorPct ?? DEFAULT_BOOTH_FLOOR_PCT,
+    colleaguesTogether: improved.after.colleaguesTogether,
+    colleaguePct: input.colleaguePct ?? DEFAULT_COLLEAGUE_PCT,
     scoreDistribution,
   };
 }
