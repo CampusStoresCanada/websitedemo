@@ -212,7 +212,11 @@ function resolveCanonicalContactByEmail(
  */
 const SITE_LOGO_URL = "/logos/csc-logo.svg";
 
-function orgLogoUrl(org: Record<string, unknown> | undefined): string | null {
+// ⛔ The ONE logo rule: named badges, blank badges and the /me preview all call
+// it. Named badges used to read `org.logo_url` inline instead, so the staff
+// exception above only ever reached blank stock, and the preview drew no logo
+// at all (Steve, 2026-12-04: "Should the preview not have the logo?").
+export function orgLogoUrl(org: Record<string, unknown> | null | undefined): string | null {
   const declared = typeof org?.logo_url === "string" && org.logo_url.trim() ? org.logo_url : null;
   if (declared) return declared;
   // ⛔ `type`, not `organization_type`: the latter is an empty legacy column, so
@@ -279,8 +283,7 @@ function toBadgePerson(
   const logoUrl =
     (typeof row.organization_logo_url === "string" && row.organization_logo_url.trim()) ||
     (typeof row.logo_url === "string" && row.logo_url.trim()) ||
-    (typeof org?.logo_url === "string" && org.logo_url.trim()) ||
-    null;
+    orgLogoUrl(org);
   const latitude = asNumber(row.latitude) ?? asNumber(org?.latitude) ?? null;
   const longitude = asNumber(row.longitude) ?? asNumber(org?.longitude) ?? null;
   const city =
@@ -442,6 +445,232 @@ function blankBadgeRecord(params: {
 }
 
 /**
+ * Roster rows → the badge records the renderer draws: name, title, school,
+ * logo, map centre, layout type, what the badge admits you to.
+ *
+ * ⛔ The ONE place that happens. The print job calls it, and so does the /me
+ * preview (buildBadgePreviewDocument), so what a member checks is the card
+ * that prints. The preview used to assemble its own three fields and render
+ * them without the badge stylesheet: a bare map with the name ~1,100px below
+ * it (Naomi Nichol, 2026-12-04: "All that shows is my name").
+ */
+async function hydrateBadgePeople(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- admin or service-role client
+  db: any;
+  conferenceId: string;
+  run: BadgeRun;
+  peopleRows: Record<string, unknown>[];
+  /** Organisations with no roster row on this document (blank badges). */
+  extraOrgIds: string[];
+  includeTestOrganizations: boolean;
+  /** Issue badge tokens and draw the personal QR. Print jobs only: it writes. */
+  personalQr: boolean;
+}): Promise<{
+  people: HydratedBadgePerson[];
+  orgById: Map<string, Record<string, unknown>>;
+  orgQrByCode: Map<string, string>;
+}> {
+  const { db, conferenceId, run, peopleRows, extraOrgIds, includeTestOrganizations, personalQr } =
+    params;
+
+  const orgIds = Array.from(
+    new Set(
+      [
+        ...peopleRows.map(
+          (row) =>
+            (typeof row.organization_id === "string" && row.organization_id) ||
+            (typeof row.badge_organization_id === "string" && row.badge_organization_id) ||
+            null
+        ),
+        // A company with a seat and nobody named to it has no roster row, so
+        // without this its logo, map and directory QR would all come back empty
+        // on its own blank badge.
+        ...extraOrgIds,
+      ].filter((value): value is string => Boolean(value))
+    )
+  );
+  const orgById = new Map<string, Record<string, unknown>>();
+  const contactsByOrgEmail = new Map<string, ContactRow>();
+  if (orgIds.length > 0) {
+    const [{ data: orgRows }, { data: contactRows }] = await Promise.all([
+      db
+        .from("organizations")
+        .select(
+          "id, name, slug, logo_url, latitude, longitude, city, province, type, is_test"
+        )
+        .in("id", orgIds),
+      db
+        .from("contacts")
+        .select("organization_id, name, email, work_email, role_title")
+        .in("organization_id", orgIds),
+    ]);
+    for (const row of (orgRows as Record<string, unknown>[] | null) ?? []) {
+      if (typeof row.id === "string") {
+        orgById.set(row.id, row);
+      }
+    }
+    for (const row of (contactRows as ContactRow[] | null) ?? []) {
+      if (!row.organization_id) continue;
+      const workEmail = row.work_email?.trim().toLowerCase();
+      const email = row.email?.trim().toLowerCase();
+      if (workEmail) {
+        contactsByOrgEmail.set(`${row.organization_id}:${workEmail}`, row);
+      }
+      if (email) {
+        contactsByOrgEmail.set(`${row.organization_id}:${email}`, row);
+      }
+    }
+  }
+
+  const userIds = Array.from(
+    new Set(
+      peopleRows
+        .map((row) => (typeof row.user_id === "string" ? row.user_id : null))
+        .filter((value): value is string => Boolean(value))
+    )
+  );
+  const canonicalPersonById = new Map<string, CanonicalPersonRow>();
+  const canonicalPersonIdsFromRows = Array.from(
+    new Set(
+      peopleRows
+        .map((row) =>
+          typeof row.canonical_person_id === "string" && isUuid(row.canonical_person_id)
+            ? row.canonical_person_id
+            : null
+        )
+        .filter((value): value is string => Boolean(value))
+    )
+  );
+  const personIds = [...canonicalPersonIdsFromRows];
+  if (userIds.length > 0) {
+    const { data: userRows } = await selectInChunks<UserIdentityRow>(userIds, (ids) =>
+      db.from("users").select("id, person_id").in("id", ids)
+    );
+    const validUsers = ((userRows as UserIdentityRow[] | null) ?? []).filter(
+      (row): row is UserIdentityRow =>
+        typeof row.id === "string" &&
+        (!row.person_id || (typeof row.person_id === "string" && isUuid(row.person_id)))
+    );
+    const personIdsFromUsers = Array.from(
+      new Set(validUsers.map((row) => row.person_id).filter((value): value is string => Boolean(value)))
+    );
+    for (const personId of personIdsFromUsers) {
+      if (!personIds.includes(personId)) personIds.push(personId);
+    }
+  }
+  if (personIds.length > 0) {
+    const { data: peopleIdentityRows } = await selectInChunks<CanonicalPersonRow>(personIds, (ids) =>
+      db
+        .from("contacts")
+        .select("id, first_name, last_name, primary_email:work_email, title:role_title")
+        .in("id", ids)
+    );
+    for (const row of (peopleIdentityRows as CanonicalPersonRow[] | null) ?? []) {
+      canonicalPersonById.set(row.id, row);
+    }
+  }
+
+  // Hold the whole run type, not a narrowed {entityId, name} literal: the back
+  // of the badge prints what this type admits you to, and narrowing here is
+  // what stopped that data reaching the renderer in the first place.
+  const entitlementByPersonId = new Map(run.entitlements.map((e) => [e.personId, e]));
+  const variantByPersonId = new Map<string, BadgeRunType>();
+  for (const type of run.types) {
+    for (const seat of type.seats) {
+      if (!seat.person || variantByPersonId.has(seat.person.personId)) continue;
+      variantByPersonId.set(
+        seat.person.personId,
+        badgeTypeForPerson(run, seat.person.personId) ?? type
+      );
+    }
+  }
+
+  // ⛔ Writes: it creates a token row for anyone who has none. Only a print
+  // job may do that. The /me preview draws the front, and the personal QR is
+  // on the back, so it asks for no token at all.
+  const tokenRowIdByPerson = personalQr
+    ? await ensureBadgeTokenRowIds(
+        db,
+        conferenceId,
+        peopleRows.map((row) => (typeof row.id === "string" ? row.id : "")).filter(Boolean)
+      )
+    : new Map<string, string>();
+
+  // The QR is generated here, not fetched from api.qrserver.com: that sent every
+  // attendee's identifier to a third party and made badge printing depend on
+  // their uptime. SVG so it stays sharp at any print size.
+  const tokenMap = new Map<string, string>();
+  const qrImageByPersonId = new Map<string, string>();
+  for (const [personId, rowId] of tokenRowIdByPerson) {
+    const url = badgeScanUrl(deriveBadgeToken(conferenceId, rowId));
+    tokenMap.set(personId, url);
+    const svg = await QRCode.toString(url, {
+      type: "svg",
+      errorCorrectionLevel: "M",
+      margin: 0,
+    });
+    qrImageByPersonId.set(personId, `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
+  }
+
+  // The exhibitor front's public code, as its own QR. Cached per organisation
+  // rather than per person: one exhibitor's staff all share one listing, so
+  // generating it per badge would be the same image N times.
+  const orgQrByCode = new Map<string, string>();
+  const orgSlugs = new Set(
+    [...orgById.values()]
+      .map((o) => (typeof o.slug === "string" ? o.slug.trim() : ""))
+      .filter(Boolean)
+  );
+  for (const code of orgSlugs) {
+    const base = (process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca").replace(/\/+$/, "");
+    // ?s=b marks the provenance: a badge scan is neither the printed book nor a
+    // shared link, and the directory's own tracking already distinguishes them.
+    // /org/<slug>, not the printed directory's /e/<code>: that page is the
+    // book's landing pad and is deliberately public-only. /org/<slug> is
+    // viewer-aware, which is the whole point of scanning while signed in.
+    const svg = await QRCode.toString(`${base}/org/${code}?s=b`, {
+      type: "svg",
+      errorCorrectionLevel: "M",
+      margin: 0,
+    });
+    orgQrByCode.set(code, `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
+  }
+
+  const people = peopleRows
+    // The same exclusion the run applies, for the roster rows it does not see.
+    .filter((row) => {
+      if (includeTestOrganizations) return true;
+      const orgId =
+        (typeof row.organization_id === "string" && row.organization_id) ||
+        (typeof row.badge_organization_id === "string" && row.badge_organization_id) ||
+        null;
+      return !(orgId && orgById.get(orgId)?.is_test === true);
+    })
+    .map((row) =>
+      toBadgePerson(row, tokenMap, orgById, contactsByOrgEmail, canonicalPersonById)
+    )
+    .filter((row): row is HydratedBadgePerson => Boolean(row))
+    .map((person) => {
+      const variant = variantByPersonId.get(person.id);
+      // Entitlement is per PERSON (registration + any separately-sold seats);
+      // only the LAYOUT comes from the registration type.
+      const entitlement = entitlementByPersonId.get(person.id);
+      return {
+        ...person,
+        ...(variant ? { variantKey: variant.entityId, variantName: variant.name } : {}),
+        qrImageDataUri: qrImageByPersonId.get(person.id) ?? null,
+        orgQrImageDataUri: person.organizationSlug
+          ? (orgQrByCode.get(person.organizationSlug) ?? null)
+          : null,
+        access: entitlement?.access ?? variant?.accessSummary ?? null,
+        agenda: entitlement?.agenda ?? variant?.agenda ?? [],
+      };
+    });
+
+  return { people, orgById, orgQrByCode };
+}
+
+/**
  * The blanks for a run, as a stack.
  *
  * ⛔ Deliberately NOT run through `arrangeBadges` with the named badges. Every
@@ -564,102 +793,15 @@ export async function buildBadgeJobDocument(params: {
   }
   const peopleRows = (peopleResult.data as Record<string, unknown>[] | null) ?? [];
 
-  const orgIds = Array.from(
-    new Set(
-      [
-        ...peopleRows.map(
-          (row) =>
-            (typeof row.organization_id === "string" && row.organization_id) ||
-            (typeof row.badge_organization_id === "string" && row.badge_organization_id) ||
-            null
-        ),
-        // A company with a seat and nobody named to it has no roster row, so
-        // without this its logo, map and directory QR would all come back empty
-        // on its own blank badge.
-        ...blankSeats.map(({ seat }) => seat.organizationId),
-      ].filter((value): value is string => Boolean(value))
-    )
-  );
-  const orgById = new Map<string, Record<string, unknown>>();
-  const contactsByOrgEmail = new Map<string, ContactRow>();
-  if (orgIds.length > 0) {
-    const [{ data: orgRows }, { data: contactRows }] = await Promise.all([
-      db
-        .from("organizations")
-        .select(
-          "id, name, slug, logo_url, latitude, longitude, city, province, type, is_test"
-        )
-        .in("id", orgIds),
-      db
-        .from("contacts")
-        .select("organization_id, name, email, work_email, role_title")
-        .in("organization_id", orgIds),
-    ]);
-    for (const row of (orgRows as Record<string, unknown>[] | null) ?? []) {
-      if (typeof row.id === "string") {
-        orgById.set(row.id, row);
-      }
-    }
-    for (const row of (contactRows as ContactRow[] | null) ?? []) {
-      if (!row.organization_id) continue;
-      const workEmail = row.work_email?.trim().toLowerCase();
-      const email = row.email?.trim().toLowerCase();
-      if (workEmail) {
-        contactsByOrgEmail.set(`${row.organization_id}:${workEmail}`, row);
-      }
-      if (email) {
-        contactsByOrgEmail.set(`${row.organization_id}:${email}`, row);
-      }
-    }
-  }
-
-  const userIds = Array.from(
-    new Set(
-      peopleRows
-        .map((row) => (typeof row.user_id === "string" ? row.user_id : null))
-        .filter((value): value is string => Boolean(value))
-    )
-  );
-  const canonicalPersonById = new Map<string, CanonicalPersonRow>();
-  const canonicalPersonIdsFromRows = Array.from(
-    new Set(
-      peopleRows
-        .map((row) =>
-          typeof row.canonical_person_id === "string" && isUuid(row.canonical_person_id)
-            ? row.canonical_person_id
-            : null
-        )
-        .filter((value): value is string => Boolean(value))
-    )
-  );
-  const personIds = [...canonicalPersonIdsFromRows];
-  if (userIds.length > 0) {
-    const { data: userRows } = await selectInChunks<UserIdentityRow>(userIds, (ids) =>
-      db.from("users").select("id, person_id").in("id", ids)
-    );
-    const validUsers = ((userRows as UserIdentityRow[] | null) ?? []).filter(
-      (row): row is UserIdentityRow =>
-        typeof row.id === "string" &&
-        (!row.person_id || (typeof row.person_id === "string" && isUuid(row.person_id)))
-    );
-    const personIdsFromUsers = Array.from(
-      new Set(validUsers.map((row) => row.person_id).filter((value): value is string => Boolean(value)))
-    );
-    for (const personId of personIdsFromUsers) {
-      if (!personIds.includes(personId)) personIds.push(personId);
-    }
-  }
-  if (personIds.length > 0) {
-    const { data: peopleIdentityRows } = await selectInChunks<CanonicalPersonRow>(personIds, (ids) =>
-      db
-        .from("contacts")
-        .select("id, first_name, last_name, primary_email:work_email, title:role_title")
-        .in("id", ids)
-    );
-    for (const row of (peopleIdentityRows as CanonicalPersonRow[] | null) ?? []) {
-      canonicalPersonById.set(row.id, row);
-    }
-  }
+  const { people: hydrated, orgById, orgQrByCode } = await hydrateBadgePeople({
+    db,
+    conferenceId,
+    run,
+    peopleRows,
+    extraOrgIds: blankSeats.map(({ seat }) => seat.organizationId),
+    includeTestOrganizations: isReprint,
+    personalQr: true,
+  });
 
   // ⛔ This used to `.set()` per seat, so a person on two registration types
   // silently took whichever type happened to be iterated LAST — a different
@@ -671,98 +813,6 @@ export async function buildBadgeJobDocument(params: {
       if (seat.person) seatedAtByPersonId.set(seat.person.personId, seat.seatedAt);
     }
   }
-
-  // Hold the whole run type, not a narrowed {entityId, name} literal: the back
-  // of the badge prints what this type admits you to, and narrowing here is
-  // what stopped that data reaching the renderer in the first place.
-  const entitlementByPersonId = new Map(run.entitlements.map((e) => [e.personId, e]));
-  const variantByPersonId = new Map<string, BadgeRunType>();
-  for (const type of run.types) {
-    for (const seat of type.seats) {
-      if (!seat.person || variantByPersonId.has(seat.person.personId)) continue;
-      variantByPersonId.set(
-        seat.person.personId,
-        badgeTypeForPerson(run, seat.person.personId) ?? type
-      );
-    }
-  }
-
-  const tokenRowIdByPerson = await ensureBadgeTokenRowIds(
-    db,
-    conferenceId,
-    peopleRows.map((row) => (typeof row.id === "string" ? row.id : "")).filter(Boolean)
-  );
-
-  // The QR is generated here, not fetched from api.qrserver.com: that sent every
-  // attendee's identifier to a third party and made badge printing depend on
-  // their uptime. SVG so it stays sharp at any print size.
-  const tokenMap = new Map<string, string>();
-  const qrImageByPersonId = new Map<string, string>();
-  for (const [personId, rowId] of tokenRowIdByPerson) {
-    const url = badgeScanUrl(deriveBadgeToken(conferenceId, rowId));
-    tokenMap.set(personId, url);
-    const svg = await QRCode.toString(url, {
-      type: "svg",
-      errorCorrectionLevel: "M",
-      margin: 0,
-    });
-    qrImageByPersonId.set(personId, `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
-  }
-
-  // The exhibitor front's public code, as its own QR. Cached per organisation
-  // rather than per person: one exhibitor's staff all share one listing, so
-  // generating it per badge would be the same image N times.
-  const orgQrByCode = new Map<string, string>();
-  const orgSlugs = new Set(
-    [...orgById.values()]
-      .map((o) => (typeof o.slug === "string" ? o.slug.trim() : ""))
-      .filter(Boolean)
-  );
-  for (const code of orgSlugs) {
-    const base = (process.env.NEXT_PUBLIC_APP_URL ?? "https://campusstores.ca").replace(/\/+$/, "");
-    // ?s=b marks the provenance: a badge scan is neither the printed book nor a
-    // shared link, and the directory's own tracking already distinguishes them.
-    // /org/<slug>, not the printed directory's /e/<code>: that page is the
-    // book's landing pad and is deliberately public-only. /org/<slug> is
-    // viewer-aware, which is the whole point of scanning while signed in.
-    const svg = await QRCode.toString(`${base}/org/${code}?s=b`, {
-      type: "svg",
-      errorCorrectionLevel: "M",
-      margin: 0,
-    });
-    orgQrByCode.set(code, `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
-  }
-
-  const hydrated = peopleRows
-    // The same exclusion the run applies, for the roster rows it does not see.
-    .filter((row) => {
-      if (isReprint) return true;
-      const orgId =
-        (typeof row.organization_id === "string" && row.organization_id) ||
-        (typeof row.badge_organization_id === "string" && row.badge_organization_id) ||
-        null;
-      return !(orgId && orgById.get(orgId)?.is_test === true);
-    })
-    .map((row) =>
-      toBadgePerson(row, tokenMap, orgById, contactsByOrgEmail, canonicalPersonById)
-    )
-    .filter((row): row is HydratedBadgePerson => Boolean(row))
-    .map((person) => {
-      const variant = variantByPersonId.get(person.id);
-      // Entitlement is per PERSON (registration + any separately-sold seats);
-      // only the LAYOUT comes from the registration type.
-      const entitlement = entitlementByPersonId.get(person.id);
-      return {
-        ...person,
-        ...(variant ? { variantKey: variant.entityId, variantName: variant.name } : {}),
-        qrImageDataUri: qrImageByPersonId.get(person.id) ?? null,
-        orgQrImageDataUri: person.organizationSlug
-          ? (orgQrByCode.get(person.organizationSlug) ?? null)
-          : null,
-        access: entitlement?.access ?? variant?.accessSummary ?? null,
-        agenda: entitlement?.agenda ?? variant?.agenda ?? [],
-      };
-    });
 
   // How the file is stacked. The job SNAPSHOT wins — re-rendering an old job
   // must reproduce the file that was printed, not the operator's current
@@ -922,4 +972,71 @@ export async function loadActiveBadgeTemplate(
     row = (latest as Record<string, unknown> | null) ?? null;
   }
   return normalizeBadgeTemplateConfig(row?.field_mapping ?? null);
+}
+
+/**
+ * One person's badge front, as the print run would draw it today: the same
+ * template (active, else newest), the same records (hydrateBadgePeople), the
+ * same document and stylesheet (renderJobDocumentHtml). The /me preview shows
+ * it in a frame, so the badge's print CSS cannot reach the page around it.
+ *
+ * Reads only: no print job, and no token rows, because the personal QR is on
+ * the back and this is the front. Null when there is no such person.
+ *
+ * The size is the template's card plus the print sheet's 12px padding on each
+ * side (renderJobDocumentHtml's `.sheet`), so a frame can be cut to fit.
+ */
+export async function buildBadgePreviewDocument(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- admin or service-role client
+  db: any;
+  conferenceId: string;
+  personId: string;
+}): Promise<{ html: string; widthPx: number; heightPx: number } | null> {
+  const { db, conferenceId, personId } = params;
+  const [template, run, peopleResult] = await Promise.all([
+    loadActiveBadgeTemplate(db, conferenceId),
+    // Their own badge, even at a rehearsal organisation: a desk reprint
+    // includes those too.
+    resolveBadgeRun(conferenceId, { includeTestOrganizations: true }),
+    db
+      .from("conference_people")
+      .select("*")
+      .eq("conference_id", conferenceId)
+      .eq("id", personId)
+      .limit(1),
+  ]);
+  if (peopleResult.error) {
+    throw new BadgeDocumentError(
+      `Could not load the conference roster: ${peopleResult.error.message}`,
+      500
+    );
+  }
+  const { people } = await hydrateBadgePeople({
+    db,
+    conferenceId,
+    run,
+    peopleRows: (peopleResult.data as Record<string, unknown>[] | null) ?? [],
+    extraOrgIds: [],
+    includeTestOrganizations: true,
+    personalQr: false,
+  });
+  const person = people[0];
+  if (!person) return null;
+
+  // Sized in the circle the way the print job sizes it.
+  const fits = person.logoUrl ? await measureLogos([person.logoUrl]) : new Map();
+  const html = renderJobDocumentHtml({
+    title: "Your badge",
+    template,
+    people: [{ ...person, logoFit: person.logoUrl ? fits.get(person.logoUrl) ?? null : null }],
+    includeBack: false,
+    venueAddress: run.venueAddress,
+  });
+  const CSS_PX_PER_IN = 96;
+  const SHEET_PADDING_PX = 12;
+  return {
+    html,
+    widthPx: Math.ceil(template.canvas.widthIn * CSS_PX_PER_IN) + SHEET_PADDING_PX * 2,
+    heightPx: Math.ceil(template.canvas.heightIn * CSS_PX_PER_IN) + SHEET_PADDING_PX * 2,
+  };
 }

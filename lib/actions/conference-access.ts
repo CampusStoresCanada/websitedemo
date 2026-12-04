@@ -16,7 +16,6 @@ import type { GrantType } from "@/lib/conference/grants";
 import { grantTypesForKinds } from "@/lib/conference/entity-obligations";
 import { buildEntityGraph, ENTITY_SELECT } from "@/lib/conference/entity-rows";
 import { resolveAccess } from "@/lib/conference/entity-commerce";
-import { normalizeBadgeTemplateConfig } from "@/lib/conference/badges/template";
 
 /**
  * Conference fulfillment obligations — derived from a person's v3 holdings.
@@ -65,7 +64,7 @@ async function loadV3Held(
   db: AdminDb,
   personId: string,
   conferenceId: string
-): Promise<{ grantTypes: GrantType[]; registrationEntityId: string | null; registrationName: string | null }> {
+): Promise<{ grantTypes: GrantType[] }> {
   const [{ data: seats }, { data: entityRows }, { data: refRows }] = await Promise.all([
     db
       .from("entity_balance_seats")
@@ -81,22 +80,12 @@ async function loadV3Held(
 
   const heldIds = [...new Set((seats ?? []).map((s) => s.entity_id).filter((id): id is string => !!id))];
   if (heldIds.length === 0) {
-    return { grantTypes: [], registrationEntityId: null, registrationName: null };
+    return { grantTypes: [] };
   }
 
   const byId = new Map(
     buildEntityGraph(entityRows ?? [], refRows ?? []).map((e) => [e.id, e])
   );
-  // Deterministic: the seat query has no ORDER BY, so an unordered `.find()`
-  // could hand the preview a different registration type than the print run
-  // chose for the same person. Sorted by name so the answer is stable, and
-  // preflight blocks any multi-type person before a badge is printed anyway.
-  const registration =
-    heldIds
-      .map((id) => byId.get(id))
-      .filter((e): e is NonNullable<typeof e> => e?.kind === "registration")
-      .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null;
-
   // Held things AND everything reachable from them. The seat itself counts —
   // a directly bought Meet & Greet ticket is an `event` in its own right, not
   // something reached through an offer.
@@ -105,11 +94,7 @@ async function loadV3Held(
     const kind = byId.get(id)?.kind;
     if (kind) kinds.add(kind);
   }
-  return {
-    grantTypes: grantTypesForKinds(kinds),
-    registrationEntityId: registration?.id ?? null,
-    registrationName: registration?.name ?? null,
-  };
+  return { grantTypes: grantTypesForKinds(kinds) };
 }
 
 /**
@@ -336,21 +321,16 @@ export async function loadMyConferenceObligations(): Promise<Result<{
     state: "done" | "not_applicable" | "pending";
   }[];
   /**
-   * What the badge will say, plus the template the print run will use.
-   *
-   * Resolved the same way lib/actions/conference-badges.ts resolves it —
-   * active version, else the newest draft — so the preview and the print
-   * cannot disagree about which layout applies. Null template means none has
-   * been designed yet, and the preview says so rather than drawing one.
+   * Their badge front as the print run would draw it today, and the words on
+   * it. `preview` is the print document itself (buildBadgePreviewDocument),
+   * so the card they check is the card that prints. The words stand in only
+   * when the drawing could not be made.
    */
   badge: {
     displayName: string | null;
     roleTitle: string | null;
     organizationName: string | null;
-    /** The registration type held — the badge's layout variant key. */
-    variantKey: string | null;
-    variantName: string | null;
-    template: unknown | null;
+    preview: { html: string; widthPx: number; heightPx: number } | null;
   };
 } | null>> {
   const auth = await requireAuthenticated();
@@ -372,7 +352,25 @@ export async function loadMyConferenceObligations(): Promise<Result<{
   if (!person) return { success: true, data: null };
 
   const row = person as unknown as { id: string; conference_id: string; contact_id: string | null };
-  const { grantTypes, registrationEntityId, registrationName } = await loadV3Held(
+
+  // ⛔ The print document, not a re-drawing of it. This used to pass three
+  // fields to the badge renderer and drop its markup into the page without the
+  // badge stylesheet, which only exists in the print document: a bare map, the
+  // frame artwork, then the text ~1,100px further down. Naomi Nichol,
+  // 2026-12-04: "All that shows is my name."
+  const { buildBadgePreviewDocument } = await import("@/lib/conference/badges/document");
+  // Started now and awaited last: it reads the whole badge run (about a
+  // second from this Mac), so it runs alongside the reads below, not after.
+  const previewPromise = buildBadgePreviewDocument({
+    db,
+    conferenceId: row.conference_id,
+    personId: row.id,
+  }).catch((err: unknown) => {
+    console.error("loadMyConferenceObligations: badge preview failed", err);
+    return null;
+  });
+
+  const { grantTypes } = await loadV3Held(
     db,
     row.id,
     row.conference_id
@@ -399,43 +397,12 @@ export async function loadMyConferenceObligations(): Promise<Result<{
         ? ((contactRow as Record<string, unknown>).organizations as { name: string }[])[0]
         : ((contactRow as Record<string, unknown>).organizations as { name: string } | null))
     : null;
-  const templateQuery = db
-    .from("badge_template_configs")
-    .select("field_mapping")
-    .eq("conference_id", row.conference_id);
-  let templateRow = await templateQuery
-    .eq("status", "active")
-    .order("config_version", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  // Same fallback the badge pipeline uses: a draft is still the design that
-  // would print today.
-  if (!templateRow.data) {
-    templateRow = await db
-      .from("badge_template_configs")
-      .select("field_mapping")
-      .eq("conference_id", row.conference_id)
-      .order("config_version", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-  }
-
+  const preview = await previewPromise;
   const badgeFor = {
     displayName: (values.display_name as string | null) ?? contactRow?.name ?? null,
     roleTitle: contactRow?.role_title ?? null,
     organizationName: org?.name ?? null,
-    // The layout key is the registration type they hold. This used to collapse
-    // `person_kind` into one of two roles, which meant the member's preview and
-    // the print run could resolve different layouts for the same badge.
-    variantKey: registrationEntityId,
-    variantName: registrationName,
-    // Normalised here, not raw. The print path calls normalizeBadgeTemplateConfig
-    // and this one did not, so the member's preview and the printed badge were
-    // reading two different shapes of the same template — and the raw shape
-    // throws outright on a pre-migration (role-keyed) template.
-    template: templateRow.data?.field_mapping
-      ? normalizeBadgeTemplateConfig(templateRow.data.field_mapping)
-      : null,
+    preview,
   };
 
   return {

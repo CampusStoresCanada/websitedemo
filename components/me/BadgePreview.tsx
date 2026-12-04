@@ -1,40 +1,34 @@
-import { renderBadgeHtml } from "@/lib/conference/badges/render-html";
-import type { BadgeTemplateConfigV1 } from "@/lib/conference/badges/template";
-
 /**
- * What their badge will actually say — rendered by the badge system itself.
+ * Their badge, as the print run will print it.
  *
- * ⛔ The first version of this drew a badge I invented: a centred white card
- * with three lines of my choosing. That is the worst possible place to
- * fabricate, because the whole purpose is "confirm this is correct" — a
- * preview that does not match the print run gets someone to sign off on a
- * layout that is not theirs. The real renderer splits first and last name into
- * separate slots and uppercases the organisation across two lines; mine did
- * neither.
+ * ⛔ Two earlier versions drew something else. The first was a card I
+ * invented. The second called `renderBadgeHtml` for the markup alone: no badge
+ * stylesheet (that lives in `renderJobDocumentHtml`), no logo, no map centre,
+ * so the layers stacked down the page and a member saw her name and nothing
+ * else (Naomi Nichol, 2026-12-04). A preview that does not match the print run
+ * gets someone to sign off on a badge that is not theirs.
  *
- * So this calls `renderBadgeHtml` with the same template the print run uses,
- * resolved the same way `conference-badges.ts` resolves it: active version,
- * else the newest draft.
+ * So the server builds the print document itself, front only, for this one
+ * person (`buildBadgePreviewDocument`, which shares the print job's step that
+ * turns a seat into a badge record), and this shows it in a frame at the
+ * card's real size. The frame keeps the badge's stylesheet out of the page and
+ * runs no script.
  *
- * When there is NO template — true for CSC 2027 right now — it shows the
- * values as data and says so. An honest field list beats a convincing drawing
- * of something that does not exist yet.
+ * When that document could not be built, it shows the words as data and says
+ * so. An honest field list beats a convincing drawing of something else.
  */
 export default function BadgePreview({
-  template,
-  variantKey,
+  preview,
   person,
 }: {
-  template: BadgeTemplateConfigV1 | null;
-  /** The registration type this badge is for — its layout variant key. */
-  variantKey: string | null;
+  preview: { html: string; widthPx: number; heightPx: number } | null;
   person: {
     displayName: string | null;
     roleTitle: string | null;
     organizationName: string | null;
   };
 }) {
-  if (!template) {
+  if (!preview) {
     return (
       <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
@@ -46,35 +40,30 @@ export default function BadgePreview({
           <Row label="Organisation" value={person.organizationName} />
         </dl>
         <p className="mt-2 text-xs text-gray-500">
-          The badge design isn&rsquo;t finalised yet, so this is the wording rather than
-          the layout. These are the words that will be printed.
+          We couldn&rsquo;t draw your badge just now, so these are the words that will
+          be printed on it.
         </p>
       </div>
     );
   }
-
-  // Authored by CSC admins in the badge template editor, and rendered by the
-  // same function the print pipeline uses — not a second interpretation of it.
-  const html = renderBadgeHtml({
-    template,
-    variantKey,
-    side: "front",
-    person: {
-      displayName: person.displayName ?? "",
-      roleTitle: person.roleTitle ?? "",
-      organizationName: person.organizationName ?? "",
-    } as Parameters<typeof renderBadgeHtml>[0]["person"],
-  });
 
   return (
     <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
       <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
         Your badge
       </p>
-      <div
-        className="mt-2 overflow-hidden rounded-md border border-gray-300 bg-white"
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
+      <div className="mt-2 overflow-x-auto">
+        <iframe
+          title="Your badge"
+          srcDoc={preview.html}
+          sandbox="allow-same-origin"
+          loading="lazy"
+          // No border: the page is border-box, so one would eat into the
+          // card and put scrollbars on it. The sheet's own grey frames it.
+          className="mx-auto block"
+          style={{ width: preview.widthPx, height: preview.heightPx }}
+        />
+      </div>
       <p className="mt-2 text-xs text-gray-500">
         Printed from your contact details. Anything wrong here is wrong on the badge.
       </p>

@@ -48,9 +48,7 @@ type ConferenceObligations = {
     displayName: string | null;
     roleTitle: string | null;
     organizationName: string | null;
-    variantKey: string | null;
-    variantName: string | null;
-    template: unknown | null;
+    preview: { html: string; widthPx: number; heightPx: number } | null;
   };
 };
 
@@ -597,10 +595,7 @@ function SelfEditModalInner({
                       {c.name.toLowerCase().includes("badge") && (
                         <div className="mt-2">
                           <BadgePreview
-                            template={
-                              conferenceObligations.badge.template as never
-                            }
-                            variantKey={conferenceObligations.badge.variantKey}
+                            preview={conferenceObligations.badge.preview}
                             person={conferenceObligations.badge}
                           />
                         </div>
