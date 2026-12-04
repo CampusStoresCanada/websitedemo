@@ -279,21 +279,26 @@ export const DEFAULT_PREFERENCE_WEIGHT = 0;
  * empty unless another buyer has time for it.
  *
  * ⛔ 0.5, MEASURED on the live roster, 2026-12-04 (71 buyers, 78 buyer picks,
- * booth floor 0.9, one converged run each):
+ * booth floor 0.9, one converged run each). Without a move that changes WHEN a
+ * buyer meets a company, the favour could only tip ties:
  *
  *   favour  seated with a colleague  store met separately  picks  companies
  *   off     51                       289                   76/78  56/61/67
- *   0.25    60                       287                   76/78  56/61/67
  *   0.5     62                       288                   76/78  56/61/67
  *   1.0     65                       288                   75/78  56/61/67
  *
- * 0.5 seats 11 more people with a colleague and costs nothing measured; 1.0
- * costs a pick. ⛔ BUT THE SPLITS DO NOT MOVE: 289 → 288. Merging two colleagues
- * who meet a company at different times means rearranging one buyer's day
- * (trading their 9:30 and 2:00 between two companies), and no move in
- * optimize.ts does that. SWAP trades people between meetings, which cannot help
- * when the joiner already meets that company at another time. This term is
- * what such a move would be judged by; on its own it only tips ties.
+ * With RETIME in ./optimize.ts (moves a buyer into a colleague's meeting and
+ * trades their two times), same roster, same day:
+ *
+ *   favour  seated with a colleague  store met separately  picks  companies
+ *   off     56                       287                   76/78  54/59/68
+ *   0.5     188                      210                   77/78  55/60.5/68
+ *   1.0     183                      216                   77/78  54/60/68
+ *
+ * Buyer load was unchanged in all of them (fewest 14, median 21) and nobody
+ * fell below the meeting target. 1.0 buys nothing over 0.5, so 0.5 stays.
+ * Meetings got smaller as a side effect: four-person meetings went from 177 to
+ * 124 and threes from 20 to 124.
  */
 export const DEFAULT_COLLEAGUE_PCT = 0.5;
 

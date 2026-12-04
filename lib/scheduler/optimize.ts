@@ -29,7 +29,9 @@ import { DEFAULT_BOOTH_FLOOR_PCT, measureBoothFloor } from "./constraints";
  * occupied slots (split) or use a dead slot at all (fill). A move that merely
  * relocates a meeting is deliberately absent — occupancy counts slots used, not
  * which ones, so relocation cannot change the objective and would only burn
- * iterations.
+ * iterations. RETIME is not that: it moves one buyer between meetings that
+ * already exist, and only because the colleague favour makes who sits with
+ * whom worth something.
  *
  * ⚠️ Ties are pervasive — 39% of scored pairs share one value — so every
  * candidate ordering runs through breakTie(seed, …). Without it two runs of the
@@ -77,6 +79,7 @@ export type OptimizeContext = {
    *   rescue  BUMPS a seated delegate to cover someone at zero            DISTURBS
    *   join    adds one delegate to an under-full existing meeting         additive
    *   fill    puts a new meeting in an empty slot, displacing nobody      additive
+   *   retime  moves a buyer to a colleague's meeting, trading their times DISTURBS
    *
    * ⛔ JOIN DEFAULTS OFF, unlike the other four. It is not part of the
    * pre-freeze search: the patience default and every measured convergence
@@ -108,6 +111,8 @@ export type OptimizeContext = {
     join?: boolean;
     /** The booth floor. DISTURBS, like rescue: it moves seated buyers. */
     floor?: boolean;
+    /** Colleagues into one meeting. DISTURBS: it changes when a buyer meets whom. */
+    retime?: boolean;
   };
   /**
    * Share of the median booth's buyers every booth is owed. Defaults to
@@ -133,6 +138,8 @@ export type OptimizeResult = {
     join: number;
     /** Buyers given to a booth below its floor. Like rescue, not an improvement. */
     floor: number;
+    /** Buyers moved into a colleague's meeting with the same company. */
+    retime: number;
   };
   passes: number;
 };
@@ -266,6 +273,7 @@ export function optimizeSchedule(
     swap: context.moves?.swap ?? true,
     rescue: context.moves?.rescue ?? true,
     floor: context.moves?.floor ?? true,
+    retime: context.moves?.retime ?? true,
     // OFF unless asked for — see the note on `moves`.
     join: context.moves?.join ?? false,
   };
@@ -315,7 +323,7 @@ export function optimizeSchedule(
   let current = cloneAssignments(seedAssignments);
   let currentValue = before.value;
 
-  const movesApplied = { split: 0, fill: 0, swap: 0, rescue: 0, join: 0, floor: 0 };
+  const movesApplied = { split: 0, fill: 0, swap: 0, rescue: 0, join: 0, floor: 0, retime: 0 };
   /**
    * ⛔ A BACKSTOP, NOT A BUDGET — and it was 12, which made it the operative rule.
    *
@@ -635,6 +643,15 @@ export function optimizeSchedule(
     const maxSwapTrials = allow.swap ? (context.maxSwapTrials ?? 4000) : 0;
     let trials = 0;
     let swapped = false;
+    /**
+     * ⛔ ONCE PER SCAN, NOT PER PAIR. This was rebuilt inside the pair loop, for
+     * every pair of meetings examined, though `current` cannot change until a
+     * swap is accepted and the scan ends. Measured 2026-12-04 on the real
+     * roster, one draw: SWAP took 203 of 220 seconds and only ~5 of them were
+     * scoring. RETIME made it visible: each colleague it seats comes after a
+     * full SWAP scan that found nothing, ~100 extra scans a draw.
+     */
+    const { busyAt, metOrgs } = indexSchedule(current, slotById);
 
     outer: for (let a = 0; a < swapOrder.length && trials < maxSwapTrials; a += 1) {
       for (let b = a + 1; b < swapOrder.length && trials < maxSwapTrials; b += 1) {
@@ -645,8 +662,6 @@ export function optimizeSchedule(
         const leftSlot = slotById.get(left.assignment.meetingSlotId);
         const rightSlot = slotById.get(right.assignment.meetingSlotId);
         if (!leftSlot || !rightSlot) continue;
-
-        const { busyAt, metOrgs } = indexSchedule(current, slotById);
 
         for (const leftDelegate of left.assignment.delegateSeatIds) {
           for (const rightDelegate of right.assignment.delegateSeatIds) {
@@ -696,6 +711,152 @@ export function optimizeSchedule(
       }
     }
     if (swapped) continue;
+
+    // ── RETIME ───────────────────────────────────────────────────────────────
+    /**
+     * PUT COLLEAGUES IN ONE MEETING: move a buyer into the meeting where a
+     * colleague from their own store already sits with the same company.
+     *
+     * Steve, 2026-12-04: "let's try to fit more people from one institution
+     * into the same meeting" should get favour. The objective has that favour
+     * (colleagueWeight in ./objective.ts), but no move could act on it. The
+     * buyer already meets that company, at another time, so SWAP refuses them
+     * (no org twice) and nothing else changes WHEN a buyer meets whom. Measured
+     * 2026-12-04 with the favour on and no such move: 289 store-company splits
+     * before, 288 after.
+     *
+     * The move, for buyer Y and company V:
+     *
+     *   Y meets V at 2:00 (FROM); colleague X meets V at 9:30 (TO).
+     *   Y joins X at 9:30 and leaves the 2:00 meeting.
+     *   If Y was busy at 9:30 with company U, that seat moves to a meeting U
+     *   already holds at 2:00, the minute Y just freed.
+     *
+     * Y still meets exactly the same companies, once each, and the same number
+     * of times; only the minutes change. So no pick, no booth's buyer count and
+     * no buyer's meeting count can move. What changes is which meetings exist
+     * at what size and who sits with whom, and the objective judges that.
+     *
+     * ⛔ LEGALITY FIRST, as everywhere here: both rooms Y joins must have a seat
+     * (below meetingGroupMax) and pass mayMeet, and both rooms Y leaves must keep
+     * meetingGroupMin. A meeting is never created or dissolved, so a booth's
+     * occupied minutes stay as they were.
+     *
+     * ⚠️ It only joins meetings that exist. A buyer busy at 9:30 whose company
+     * has no meeting at 2:00 stays where they are; inventing one would need a
+     * second buyer (group minimum 2), and that is FILL's job, not this move's.
+     */
+    let retimed = false;
+    if (allow.retime) {
+      const { meetingGroupMin, meetingGroupMax } = context.policy;
+      const timeOf = new Map<number, string>();
+      /** Where each buyer sits at each minute, as an index into `current`. */
+      const seatedAt = new Map<string, Map<string, number>>();
+      /** Meetings by company and minute: where a displaced seat can land. */
+      const byCompanyAt = new Map<string, number[]>();
+      /** Meetings by company and store: two or more is a store met separately. */
+      const byCompanyStore = new Map<string, { storeOrgId: string; meetings: number[] }>();
+
+      current.forEach((assignment, index) => {
+        const slot = slotById.get(assignment.meetingSlotId);
+        if (!slot) return;
+        const when = timeKey(slot);
+        timeOf.set(index, when);
+        const atKey = `${assignment.exhibitorOrganizationId}|${when}`;
+        byCompanyAt.set(atKey, [...(byCompanyAt.get(atKey) ?? []), index]);
+        const stores = new Set<string>();
+        for (const delegateSeatId of assignment.delegateSeatIds) {
+          const at = seatedAt.get(delegateSeatId) ?? new Map<string, number>();
+          at.set(when, index);
+          seatedAt.set(delegateSeatId, at);
+          const storeOrgId = context.delegateSeats.get(delegateSeatId)?.orgId;
+          if (storeOrgId) stores.add(storeOrgId);
+        }
+        for (const storeOrgId of stores) {
+          const key = `${assignment.exhibitorOrganizationId}|${storeOrgId}`;
+          const entry = byCompanyStore.get(key) ?? { storeOrgId, meetings: [] };
+          entry.meetings.push(index);
+          byCompanyStore.set(key, entry);
+        }
+      });
+
+      const candidates: Array<{ from: number; to: number; delegateSeatId: string; key: string }> = [];
+      for (const { storeOrgId, meetings } of byCompanyStore.values()) {
+        if (meetings.length < 2) continue;
+        for (const from of meetings) {
+          for (const to of meetings) {
+            if (from === to) continue;
+            for (const delegateSeatId of current[from].delegateSeatIds) {
+              if (context.delegateSeats.get(delegateSeatId)?.orgId !== storeOrgId) continue;
+              candidates.push({
+                from,
+                to,
+                delegateSeatId,
+                key: `${delegateSeatId}:${current[to].meetingSlotId}:${current[to].exhibitorSeatId}`,
+              });
+            }
+          }
+        }
+      }
+      candidates.sort((left, right) => breakTie(context.seed, left.key, right.key));
+
+      retime: for (const { from, to, delegateSeatId } of candidates) {
+        const leaving = current[from];
+        const joining = current[to];
+        if (joining.delegateSeatIds.length >= meetingGroupMax) continue;
+        if (leaving.delegateSeatIds.length - 1 < meetingGroupMin) continue;
+        if (joining.delegateSeatIds.includes(delegateSeatId)) continue;
+        if (!context.mayMeet(delegateSeatId, joining.exhibitorSeatId)) continue;
+
+        const fromTime = timeOf.get(from);
+        const toTime = timeOf.get(to);
+        if (!fromTime || !toTime) continue;
+
+        // What the buyer already has at the minute they move to. Nothing, or
+        // the same minute in the company's other suite, means a plain move.
+        const clash = fromTime === toTime ? undefined : seatedAt.get(delegateSeatId)?.get(toTime);
+        const landings: Array<number | null> = [];
+        if (clash === undefined) {
+          landings.push(null);
+        } else {
+          const displaced = current[clash];
+          if (displaced.exhibitorOrganizationId === joining.exhibitorOrganizationId) continue;
+          if (displaced.delegateSeatIds.length - 1 < meetingGroupMin) continue;
+          const options = (byCompanyAt.get(`${displaced.exhibitorOrganizationId}|${fromTime}`) ?? [])
+            .filter(
+              (index) =>
+                current[index].delegateSeatIds.length < meetingGroupMax &&
+                context.mayMeet(delegateSeatId, current[index].exhibitorSeatId)
+            )
+            .sort((left, right) =>
+              breakTie(context.seed, current[left].exhibitorSeatId, current[right].exhibitorSeatId)
+            );
+          landings.push(...options);
+        }
+
+        for (const landing of landings) {
+          const next = cloneAssignments(current);
+          next[from].delegateSeatIds = next[from].delegateSeatIds.filter((id) => id !== delegateSeatId);
+          next[to].delegateSeatIds.push(delegateSeatId);
+          if (landing !== null && clash !== undefined) {
+            next[clash].delegateSeatIds = next[clash].delegateSeatIds.filter(
+              (id) => id !== delegateSeatId
+            );
+            next[landing].delegateSeatIds.push(delegateSeatId);
+          }
+
+          const nextValue = measure(next).value;
+          if (nextValue > currentValue) {
+            current = next;
+            currentValue = nextValue;
+            movesApplied.retime += 1;
+            retimed = true;
+            break retime;
+          }
+        }
+      }
+    }
+    if (retimed) continue;
 
     if (!improvedThisPass) break;
   }

@@ -217,7 +217,7 @@ describe("the booth floor", () => {
       starved,
       {
         ...context({ slots, exhibitors, delegates: buyers(8), scoreFor: strongAndWeak }),
-        moves: { join: true, fill: true, split: false, swap: false, rescue: false, floor: false },
+        moves: { join: true, fill: true, split: false, swap: false, rescue: false, floor: false, retime: false },
       }
     );
     expect(result.movesApplied.floor).toBe(0);
