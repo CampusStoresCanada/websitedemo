@@ -225,6 +225,10 @@ export async function syncConferencePeopleIndex(
         conference_id: row.conference_id as string,
         organization_id: row.organization_id as string,
         user_id: userId,
+        // Both columns, always together: contact_id is the one with the
+        // foreign key and the one readers trust. Spread so a resync that
+        // cannot resolve the person never clears a link that was set.
+        ...(canonicalPersonId ? { contact_id: canonicalPersonId } : {}),
         canonical_person_id: canonicalPersonId,
         conference_staff_id: null,
         source_type: "registration",
@@ -304,6 +308,7 @@ export async function syncConferencePeopleIndex(
         conference_id: staff.conference_id,
         organization_id: staff.organization_id,
         user_id: userId,
+        ...(canonicalPersonId ? { contact_id: canonicalPersonId } : {}),
         canonical_person_id: canonicalPersonId,
         conference_staff_id: staff.id,
         source_type: "staff",
@@ -700,6 +705,9 @@ export async function resolveConferencePersonCanonicalLink(
   const { error: updateError } = await db
     .from("conference_people")
     .update({
+      // A relink moves BOTH columns. Moving only the old one left contact_id,
+      // which readers check first, pointing at the previous person.
+      contact_id: canonicalPersonId,
       canonical_person_id: canonicalPersonId,
       updated_at: nowIso,
     })
@@ -775,6 +783,7 @@ export async function setConferencePersonCanonicalLink(params: {
   const { error: updateError } = await db
     .from("conference_people")
     .update({
+      contact_id: canonicalPersonId,
       canonical_person_id: canonicalPersonId,
       updated_at: new Date().toISOString(),
     })
@@ -1304,18 +1313,20 @@ export async function finalizePendingConferenceAssignmentsForCurrentUser(): Prom
     claimedConferenceIds.add(conferenceId);
     const organizationId = row.organization_id as string;
     const previousUserId = (row.user_id as string | null) ?? null;
+    const claimedContactId = (
+      await ensurePersonForUser({
+        userId: auth.ctx.userId,
+        organizationId,
+        fallbackEmail: email,
+      })
+    ).personId;
 
     const { error: updateError } = await db
       .from("conference_people")
       .update({
         user_id: auth.ctx.userId,
-        canonical_person_id: (
-          await ensurePersonForUser({
-            userId: auth.ctx.userId,
-            organizationId,
-            fallbackEmail: email,
-          })
-        ).personId,
+        ...(claimedContactId ? { contact_id: claimedContactId } : {}),
+        canonical_person_id: claimedContactId,
         assignment_status: "assigned",
         assigned_at: new Date().toISOString(),
         reassigned_from_user_id: previousUserId,
@@ -1689,7 +1700,11 @@ export async function recordNameOnlyWalkUp(params: {
 
   const { error: linkError } = await db
     .from("conference_people")
-    .update({ canonical_person_id: created.personId, updated_at: new Date().toISOString() })
+    .update({
+      contact_id: created.personId,
+      canonical_person_id: created.personId,
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", person.id);
   if (linkError) return { success: false, error: linkError.message };
 

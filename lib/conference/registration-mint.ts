@@ -109,6 +109,9 @@ async function mintOneRegistrationAttendee(
         conference_id: conferenceId,
         organization_id: organizationId,
         user_id: userId,
+        // Both, as the Day Pass checkout already does: contact_id has the
+        // foreign key and is what readers trust (see loadSeatHoldings).
+        contact_id: canonicalPersonId,
         canonical_person_id: canonicalPersonId,
         source_type: "manual",
         source_id: crypto.randomUUID(),

@@ -199,6 +199,9 @@ describe("conference-entity-commerce attendees", () => {
     expect(fake.spy.insertSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         user_id: null,
+        // contact_id is what readers trust; writing only the old column left
+        // 108 seats with no contact and a badge preview showing just a name.
+        contact_id: "canon-2",
         canonical_person_id: "canon-2",
         assignment_status: "pending_user_activation",
         assigned_email_snapshot: "new@store.com",

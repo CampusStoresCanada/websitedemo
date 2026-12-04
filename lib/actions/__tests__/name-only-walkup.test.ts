@@ -99,7 +99,7 @@ describe("a walk-up named without an email", () => {
     expect(created[0].params).toMatchObject({ organizationId: "org-1", name: "Jordan Walkup" });
     expect(created[0].params.email ?? null).toBeNull();
     expect(created[0].options).toEqual({ provisionCircle: false });
-    expect(linked).toMatchObject({ canonical_person_id: "contact-new" });
+    expect(linked).toMatchObject({ contact_id: "contact-new", canonical_person_id: "contact-new" });
   });
 
   it("tells their company's admins, by name, with a link to the company", async () => {

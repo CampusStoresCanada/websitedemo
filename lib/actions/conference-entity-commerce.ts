@@ -472,6 +472,12 @@ export async function addConferenceAttendee(
       conference_id: conferenceId,
       organization_id: organizationId,
       user_id: userId,
+      // ⛔ contact_id is the link every reader trusts (it has the foreign key);
+      // canonical_person_id is the old column, still written because some
+      // lookups match on it. Writing only the old one left 108 of 193 CSC 2027
+      // seats with no contact: their badge preview showed a name and nothing
+      // else (Naomi Nichol, 2026-12-04).
+      contact_id: canonicalPersonId,
       canonical_person_id: canonicalPersonId,
       source_type: "manual",
       source_id: crypto.randomUUID(),
