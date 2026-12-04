@@ -28,6 +28,14 @@ const VIEW_W = 1000;
 const VIEW_H = 700;
 
 /**
+ * The embedded map's width: the frame's, unless the plan's 10:7 would then be
+ * taller than the space left. That space is the container's height less the
+ * card slot below the map (h-28, 7rem) and the gap above it (0.5rem); the
+ * 2px is the svg's border, which sits outside the aspect ratio.
+ */
+const EMBED_MAP_WIDTH = "min(100cqw, calc((100cqh - 7.5rem - 2px) * 10 / 7 + 2px))";
+
+/**
  * The exhibitor list's current view, carried onto the map.
  *
  * Pick Apparel and Connected Exhibitors in the list, switch to Map, and the
@@ -337,10 +345,54 @@ export default function MemberMap({
     if (pointers.current.size < 2) pinchDist.current = null;
   };
 
-  const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    const at = toWorld(e.clientX, e.clientY);
-    setView((v) => zoomAt(v, e.deltaY < 0 ? 1.15 : 1 / 1.15, at.x, at.y, VIEW_W, VIEW_H));
-  };
+  /**
+   * The scroll wheel belongs to the page; zooming takes a pinch or a held key.
+   *
+   * The map sits inside pages that scroll: the conference page, and a Circle
+   * post whose feed scrolls around the frame. A plain wheel that zoomed the
+   * map took the reader's scroll hostage the moment the pointer crossed it,
+   * and because React's wheel listener is passive it could not even stop the
+   * page, so both moved at once. Now a plain wheel scrolls past, and a
+   * trackpad pinch (which Chrome reports as a wheel with ctrlKey) or a wheel
+   * with Ctrl or Cmd held zooms. The same convention as an embedded Google map.
+   *
+   * A native listener, not onWheel: preventDefault only works on a listener
+   * registered as non-passive, and without it a pinch would zoom the whole
+   * page around the map.
+   */
+  const [wheelHint, setWheelHint] = useState<string | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasSurface = Boolean(surface);
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        // Let it scroll the page, and say how to zoom instead.
+        const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+        setWheelHint(mac ? "Pinch, or hold \u2318 and scroll, to zoom the map" : "Hold Ctrl and scroll to zoom the map");
+        if (hintTimer.current) clearTimeout(hintTimer.current);
+        hintTimer.current = setTimeout(() => setWheelHint(null), 1500);
+        return;
+      }
+      e.preventDefault();
+      setWheelHint(null);
+      const r = el.getBoundingClientRect();
+      const fx = (e.clientX - r.left) / r.width;
+      const fy = (e.clientY - r.top) / r.height;
+      // A pinch arrives as many small deltas, a mouse notch as one of ~100.
+      // Scaling by the delta keeps a pinch smooth; the clamp keeps a notch
+      // from leaping.
+      const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      const factor = Math.min(1.3, Math.max(1 / 1.3, Math.exp(-delta * 0.01)));
+      setView((v) => zoomAt(v, factor, v.x + fx * v.w, v.y + fy * v.h, VIEW_W, VIEW_H));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      if (hintTimer.current) clearTimeout(hintTimer.current);
+    };
+  }, [hasSurface]);
 
   /**
    * Selecting something takes you TO it.
@@ -363,7 +415,10 @@ export default function MemberMap({
   }
 
   return (
-    <div className="space-y-3">
+    // Embedded, the map fills a fixed-height frame (a Circle post): everything
+    // else keeps its natural height and the map takes what is left, so the
+    // frame never scrolls inside a page that is already scrolling.
+    <div className={embedded ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-3"}>
       <div className="relative">
         <input
           value={query}
@@ -467,7 +522,7 @@ export default function MemberMap({
           {groups.length > 1 && (
             // Scrolls rather than growing: the map must stay on screen, which
             // is the whole reason someone is looking at this page.
-            <ul className="flex max-h-32 flex-wrap gap-2 overflow-y-auto">
+            <ul className={`flex flex-wrap gap-2 overflow-y-auto ${embedded ? "max-h-20" : "max-h-32"}`}>
               {groups.map((g) => {
                 const on = g.things.some((t) => selectedIds.has(t.entityId));
                 return (
@@ -495,6 +550,19 @@ export default function MemberMap({
         </div>
       )}
 
+      {/* Embedded: the map and its card share the height left over. The map
+          is as wide as the frame allows while its 10:7 (plus the card below
+          it) still fits; the svg must keep that aspect, or toWorld's
+          pixel-to-plan arithmetic is off by the letterbox. Any height the map
+          cannot use falls below the card, not between the two. */}
+      <div
+        className={embedded ? "min-h-0 flex-1" : undefined}
+        style={embedded ? { containerType: "size" } : undefined}
+      >
+      <div
+        className={embedded ? "mx-auto space-y-2" : "space-y-3"}
+        style={embedded ? { width: EMBED_MAP_WIDTH } : undefined}
+      >
       <div className="relative">
         {!isFitted(view, VIEW_W) && (
           <button
@@ -512,11 +580,10 @@ export default function MemberMap({
           onPointerMove={onPointerMove}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          onWheel={onWheel}
           // touch-action:none stops the browser scrolling the page out from
           // under a drag that started on the map. Scoped to the svg, so the
           // rest of the page still scrolls with a finger as normal.
-          className="w-full touch-none rounded-lg border border-gray-200 bg-white"
+          className={`w-full touch-none rounded-lg border border-gray-200 bg-white ${embedded ? "block" : ""}`}
           role="img"
           aria-label={`Map: ${surface.name}`}
         >
@@ -595,16 +662,27 @@ export default function MemberMap({
             );
           })}
         </svg>
+        {wheelHint && (
+          <p
+            role="status"
+            className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gray-900/85 px-3 py-1.5 text-xs font-medium text-white"
+          >
+            {wheelHint}
+          </p>
+        )}
       </div>
 
+      {/* Embedded, this slot keeps one height whether or not something is
+          selected, so tapping a booth never resizes the map under the finger. */}
+      <div className={embedded ? "h-28 overflow-hidden" : undefined}>
       {selected ? (
         <div className="rounded-lg border border-gray-200 bg-white p-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-base font-semibold text-gray-900">
+              <p className={`text-base font-semibold text-gray-900 ${embedded ? "truncate" : ""}`}>
                 {selected.orgName ?? selected.label}
               </p>
-              <p className="text-sm text-gray-500">
+              <p className={`text-sm text-gray-500 ${embedded ? "truncate" : ""}`}>
                 {selected.orgName
                   ? `${selected.kind}${selectedBooths.length === 1 ? "" : "s"} ${selectedBooths.join(", ")}`
                   : selected.kind}
@@ -644,6 +722,9 @@ export default function MemberMap({
       ) : (
         <p className="text-sm text-gray-500">Tap anything on the map to see who&rsquo;s there.</p>
       )}
+      </div>
+      </div>
+      </div>
     </div>
   );
 }

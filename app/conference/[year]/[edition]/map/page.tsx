@@ -92,7 +92,16 @@ export default async function ConferenceMapPage({
   }
 
   return (
-    <main className="mx-auto max-w-3xl space-y-4 px-4 py-6">
+    // Embedded, the page is exactly the frame's height and never scrolls: a
+    // scroll inside a Circle post that is itself scrolling fights the reader
+    // for every wheel turn. MemberMap gives the map whatever height is left.
+    <main
+      className={
+        embedded
+          ? "mx-auto flex h-dvh max-w-3xl flex-col gap-3 overflow-hidden px-3 py-3"
+          : "mx-auto max-w-3xl space-y-4 px-4 py-6"
+      }
+    >
       {canPreviewUnpublished && !isPublicStatus && (
         <DraftPreviewBanner status={conference.status} />
       )}
