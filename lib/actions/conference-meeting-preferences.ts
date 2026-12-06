@@ -211,7 +211,7 @@ export async function listOrgsPresent(
      * Connected companies FIRST, then the rest, alphabetical within each.
      *
      * Sean Bell, 2026-12-04: the Connected vendors should be front and centre.
-     * The "No meetings" ones stay in the list on purpose (Steve: they are
+     * The "No CSC scheduled meetings" ones stay in the list on purpose (Steve: they are
      * signal about who members want to meet, and next year's pitch), but a
      * member scanning for Tuesday should not have to hunt through them. Stores
      * all take meetings, so a vendor looking at stores still sees A to Z.

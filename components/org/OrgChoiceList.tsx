@@ -97,8 +97,8 @@ export default function OrgChoiceList({
                 )}
                 {org.showsMeetingCapability ? (
                   <span className="text-gray-500">
-                    {" — "}
-                    {org.takesMeetings ? "Connected Exhibitor" : "No meetings"}
+                    {" · "}
+                    {org.takesMeetings ? "Connected Exhibitor" : "No CSC scheduled meetings"}
                   </span>
                 ) : null}
               </span>
