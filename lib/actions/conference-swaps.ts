@@ -28,6 +28,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { loadMeetingCandidates, siblingSeatIds } from "@/lib/conference/meeting-candidates";
 import { loadMeetingMatchScores } from "@/lib/conference/meeting-match-scores";
 import { loadSeatHoldings } from "@/lib/conference/seats";
+import { loadBlackoutListsByOrg } from "@/lib/org/meeting-refusals";
 
 type SwapRequestRow = Database["public"]["Tables"]["swap_requests"]["Row"];
 type SwapCapIncreaseRequestRow =
@@ -488,6 +489,20 @@ export async function requestSwap(
     }
     const alternatives: SwapAlternative[] = [];
 
+    /**
+     * ⛔ A SWAP MAY GO PAST THE BUYER'S OWN "NO", NEVER ANYONE ELSE'S (Steve,
+     * 2026-12-06: if they'd rather swap to it "then that's on them"). The
+     * scheduler keeps every "no"; a swap is the buyer picking the room
+     * themselves. So this checks their store's "no"s and the company's, both
+     * directions, and NOT `delegateProfile.blackoutList`, which folds in the
+     * buyer's personal ones. commit_swap_request draws the same line inside
+     * the lock.
+     */
+    const storeBlackoutList =
+      (await loadBlackoutListsByOrg([delegateReg.organization_id])).get(
+        delegateReg.organization_id
+      ) ?? [];
+
     for (const schedule of activeSchedules) {
       if (schedule.id === dropScheduleId) continue;
       if (schedule.delegate_seat_ids.includes(delegateSeatId)) continue;
@@ -512,7 +527,7 @@ export async function requestSwap(
       if (
         isTwoWayBlackout(
           delegateReg.organization_id,
-          delegateProfile.blackoutList,
+          storeBlackoutList,
           exhibitorOrgId,
           exhibitorBlackoutList
         )
