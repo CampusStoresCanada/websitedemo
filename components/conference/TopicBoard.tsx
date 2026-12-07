@@ -291,7 +291,11 @@ export default function TopicBoard({
                 <ProposeTopicForm
                   conferenceId={conferenceId}
                   organizationId={organizationId}
-                  deadlineLabel={deadlineLabel}
+                  // ⛔ The date is the partners' $250 pitch deadline. Member
+                  // table topics have no close date, and the member form was
+                  // printing "Topics close Friday, December 4." under the very
+                  // link the Circle post sends them to, days after it passed.
+                  deadlineLabel={group.proposer === "partner" ? deadlineLabel : null}
                   startOpen={openPropose}
                   kind={group.proposer}
                 />
