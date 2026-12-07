@@ -6,15 +6,15 @@
     },
     {
       "path": "/api/cron/renewal-reminders",
-      "schedule": "0 11 * * *"
+      "schedule": "0 17 * * *"
     },
     {
       "path": "/api/cron/renewal-charge",
-      "schedule": "0 12 * * *"
+      "schedule": "0 18 * * *"
     },
     {
       "path": "/api/cron/grace-check",
-      "schedule": "0 13 * * *"
+      "schedule": "0 19 * * *"
     },
     {
       "path": "/api/cron/admin-transfer-timeout",
@@ -58,7 +58,7 @@
     },
     {
       "path": "/api/cron/stripe-reconcile",
-      "schedule": "0 10 * * *"
+      "schedule": "0 16 * * *"
     },
     {
       "path": "/api/cron/qbo-tax-reconcile",
@@ -78,23 +78,23 @@
     },
     {
       "path": "/api/cron/action-item-reminders",
-      "schedule": "0 9 * * *"
+      "schedule": "0 15 * * *"
     },
     {
       "path": "/api/cron/onboarding-nudge",
-      "schedule": "0 10 * * *"
+      "schedule": "0 16 * * *"
     },
     {
       "path": "/api/cron/prospective-booth-followup",
-      "schedule": "0 10 * * *"
+      "schedule": "0 16 * * *"
     },
     {
       "path": "/api/cron/rfp-notifications",
-      "schedule": "0 8 * * *"
+      "schedule": "0 14 * * *"
     },
     {
       "path": "/api/cron/checklist-reminders",
-      "schedule": "10 9 * * *"
+      "schedule": "10 15 * * *"
     },
     {
       "path": "/api/cron/conference-scheduled-transitions",
@@ -114,7 +114,7 @@
     },
     {
       "path": "/api/cron/elections-kickoff",
-      "schedule": "30 8 * * *"
+      "schedule": "30 14 * * *"
     },
     {
       "path": "/api/cron/elections-clockwork",

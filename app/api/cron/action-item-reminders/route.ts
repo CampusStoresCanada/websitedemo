@@ -1,7 +1,7 @@
 /**
  * GET /api/cron/action-item-reminders
  *
- * Daily cron (runs at 09:00 UTC). Sends two kinds of reminder DMs:
+ * Daily cron (runs at 15:00 UTC, 10am Eastern in winter). Sends two kinds of reminder DMs:
  *
  *   1. N-day reminder  — fires when due_date is exactly N days away
  *      (N is stored in app_settings.action_item_reminder_days, default 3)

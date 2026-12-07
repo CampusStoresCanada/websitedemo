@@ -276,10 +276,10 @@ function levelLabel(level: HealthLevel): string {
 
 function nextRunFromSimpleCron(
   cronExpr:
-    | "0 11 * * *"
-    | "0 12 * * *"
-    | "0 13 * * *"
     | "0 14 * * *"
+    | "0 17 * * *"
+    | "0 18 * * *"
+    | "0 19 * * *"
     | "0 * * * *"
     | "*/5 * * * *"
     | "*/15 * * * *"
@@ -301,17 +301,12 @@ function nextRunFromSimpleCron(
     return next.toISOString();
   }
 
-  const targetHour =
-    cronExpr === "0 11 * * *"
-      ? 11
-      : cronExpr === "0 12 * * *"
-        ? 12
-        : cronExpr === "0 13 * * *"
-          ? 13
-          : 14;
-  next.setHours(targetHour, 0, 0, 0);
+  // Vercel cron hours are UTC. The hour is read from the expression so this
+  // card cannot drift from vercel.json when a schedule moves.
+  const targetHour = Number(cronExpr.split(" ")[1]);
+  next.setUTCHours(targetHour, 0, 0, 0);
   if (next.getTime() <= now.getTime()) {
-    next.setDate(next.getDate() + 1);
+    next.setUTCDate(next.getUTCDate() + 1);
   }
   return next.toISOString();
 }
@@ -671,7 +666,7 @@ export default async function AdminOpsPage({ searchParams }: OpsPageProps) {
       title: "Renewal Reminders",
       level: deriveRenewalLevel(reminderRun),
       lastRunAt: <Timestamp iso={reminderRun?.started_at} format="compact" />,
-      nextRunAt: <Timestamp iso={nextRunFromSimpleCron("0 11 * * *")} format="compact" />,
+      nextRunAt: <Timestamp iso={nextRunFromSimpleCron("0 17 * * *")} format="compact" />,
       summary: reminderRun
         ? `Status: ${reminderRun.status}. Processed ${reminderRun.orgs_processed ?? 0}, failed ${reminderRun.orgs_failed ?? 0}.`
         : "No reminder runs yet.",
@@ -681,7 +676,7 @@ export default async function AdminOpsPage({ searchParams }: OpsPageProps) {
       title: "Renewal Charges",
       level: deriveRenewalLevel(chargeRun),
       lastRunAt: <Timestamp iso={chargeRun?.started_at} format="compact" />,
-      nextRunAt: <Timestamp iso={nextRunFromSimpleCron("0 12 * * *")} format="compact" />,
+      nextRunAt: <Timestamp iso={nextRunFromSimpleCron("0 18 * * *")} format="compact" />,
       summary: chargeRun
         ? `Status: ${chargeRun.status}. Succeeded ${chargeRun.orgs_succeeded ?? 0}, failed ${chargeRun.orgs_failed ?? 0}.`
         : "No charge runs yet.",
@@ -691,7 +686,7 @@ export default async function AdminOpsPage({ searchParams }: OpsPageProps) {
       title: "Grace Transitions",
       level: deriveRenewalLevel(graceRun),
       lastRunAt: <Timestamp iso={graceRun?.started_at} format="compact" />,
-      nextRunAt: <Timestamp iso={nextRunFromSimpleCron("0 13 * * *")} format="compact" />,
+      nextRunAt: <Timestamp iso={nextRunFromSimpleCron("0 19 * * *")} format="compact" />,
       summary: graceRun
         ? `Status: ${graceRun.status}. Processed ${graceRun.orgs_processed ?? 0}, failed ${graceRun.orgs_failed ?? 0}.`
         : "No grace transition runs yet.",
