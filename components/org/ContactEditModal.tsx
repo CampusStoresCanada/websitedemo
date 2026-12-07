@@ -17,6 +17,7 @@ import type { ProcurementInfo } from "@/lib/types/procurement";
 import { VENDOR_CATEGORIES, CATEGORY_SUBCATEGORIES } from "@/lib/types/procurement";
 import { CONTACT_TAGS, hasNonMemberTag } from "@/lib/contacts/tags";
 import { LOGIN_SKIP_MESSAGES } from "@/lib/contacts/login-policy";
+import { badgeNames } from "@/lib/conference/badges/arrangement";
 
 interface ContactEditModalProps {
   /** null = create-mode: same form, empty defaults, inserts instead of updating. */
@@ -50,13 +51,35 @@ export interface ConferenceObligationInfo {
 }
 
 interface FieldState {
-  name: string;
+  first_name: string;
+  last_name: string;
   work_email: string;
   role_title: string;
   work_phone_number: string;
 }
 
 type Tab = "details" | "procurement" | "conference";
+
+/**
+ * The name as their badge prints it: first and last, edited as two fields.
+ *
+ * ⛔ Not the one `name` field. A contact's name lives twice, `name` (directory,
+ * Circle) and first/last (the badge), and a contact whose two had drifted could
+ * not be fixed here: Danielle at Randmar read "Danielle Armand" in this box
+ * while her badge printed "DANIELLE" alone, so there was nothing to change and
+ * nothing saved (2026-12-07). updateField keeps `name` in step with these.
+ */
+function nameFields(contact: VisibleContact | null): Pick<FieldState, "first_name" | "last_name"> {
+  const names = badgeNames(
+    {
+      first_name: contact?.first_name ?? null,
+      last_name: contact?.last_name ?? null,
+      display_name: contact?.name ?? null,
+    },
+    null
+  );
+  return { first_name: names.firstName ?? "", last_name: names.lastName ?? "" };
+}
 
 export default function ContactEditModal({
   contact,
@@ -74,7 +97,7 @@ export default function ContactEditModal({
 
   // ── Details tab state ──────────────────────────────────────────────────────
   const [fields, setFields] = useState<FieldState>({
-    name: (contact?.name as string | null) ?? "",
+    ...nameFields(contact),
     work_email: (contact?.work_email as string | null) ?? (contact?.email as string | null) ?? "",
     role_title: (contact?.role_title as string | null) ?? "",
     work_phone_number: (contact?.work_phone_number as string | null) ?? (contact?.phone as string | null) ?? "",
@@ -199,7 +222,7 @@ export default function ContactEditModal({
     setError(null);
 
     if (!contact) {
-      const name = fields.name.trim();
+      const name = `${fields.first_name.trim()} ${fields.last_name.trim()}`.trim();
       if (!name) {
         setError("Name is required.");
         setSaving(false);
@@ -258,7 +281,7 @@ export default function ContactEditModal({
     }
 
     const original: FieldState = {
-      name: (contact.name as string | null) ?? "",
+      ...nameFields(contact),
       work_email: (contact.work_email as string | null) ?? (contact.email as string | null) ?? "",
       role_title: (contact.role_title as string | null) ?? "",
       work_phone_number: (contact.work_phone_number as string | null) ?? (contact.phone as string | null) ?? "",
@@ -283,6 +306,12 @@ export default function ContactEditModal({
       }
       window.dispatchEvent(new CustomEvent("csc:field-updated", {
         detail: { table: "contacts", column, entityId: contact.id },
+      }));
+    }
+    // updateField moved `name` with them; say so, for whatever waits on a name edit.
+    if (changed.includes("first_name") || changed.includes("last_name")) {
+      window.dispatchEvent(new CustomEvent("csc:field-updated", {
+        detail: { table: "contacts", column: "name", entityId: contact.id },
       }));
     }
 
@@ -459,14 +488,29 @@ export default function ContactEditModal({
             {tab === "details" && (
               <div className="px-6 py-5 space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Name</label>
-                  <input
-                    type="text"
-                    value={fields.name}
-                    onChange={(e) => setFields((f) => ({ ...f, name: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#EE2A2E]/30 focus:border-[#EE2A2E]"
-                    placeholder="Full name"
-                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">First name</label>
+                      <input
+                        type="text"
+                        value={fields.first_name}
+                        onChange={(e) => setFields((f) => ({ ...f, first_name: e.target.value }))}
+                        className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#EE2A2E]/30 focus:border-[#EE2A2E]"
+                        placeholder="First name"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Last name</label>
+                      <input
+                        type="text"
+                        value={fields.last_name}
+                        onChange={(e) => setFields((f) => ({ ...f, last_name: e.target.value }))}
+                        className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#EE2A2E]/30 focus:border-[#EE2A2E]"
+                        placeholder="Last name"
+                      />
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-xs text-gray-500">Their conference badge prints these.</p>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Email</label>

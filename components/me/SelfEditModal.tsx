@@ -6,10 +6,13 @@ import { setContactHidden } from "@/lib/actions/user-management";
 import { updateProcurementInfo } from "@/lib/actions/procurement";
 import type { ProcurementInfo } from "@/lib/types/procurement";
 import { VENDOR_CATEGORIES, CATEGORY_SUBCATEGORIES } from "@/lib/types/procurement";
+import { badgeNames } from "@/lib/conference/badges/arrangement";
 
 export interface ContactEditData {
   id: string;
   name: string | null;
+  first_name: string | null;
+  last_name: string | null;
   work_email: string | null;
   email: string | null;
   role_title: string | null;
@@ -75,7 +78,8 @@ interface SelfEditModalProps {
 }
 
 type FieldState = {
-  name: string;
+  first_name: string;
+  last_name: string;
   work_email: string;
   role_title: string;
   work_phone_number: string;
@@ -86,9 +90,19 @@ type ProcurementState = {
   subcategoryMap: Record<string, Set<string>>;
 };
 
+/**
+ * Your name as your badge prints it: first and last, edited as two fields.
+ * updateField keeps the directory's full `name` in step with them. Same rule
+ * as the org page's contact editor (ContactEditModal).
+ */
 function initFieldState(contact: ContactEditData): FieldState {
+  const names = badgeNames(
+    { first_name: contact.first_name, last_name: contact.last_name, display_name: contact.name },
+    null
+  );
   return {
-    name: contact.name ?? "",
+    first_name: names.firstName ?? "",
+    last_name: names.lastName ?? "",
     work_email: contact.work_email ?? contact.email ?? "",
     role_title: contact.role_title ?? "",
     work_phone_number: contact.work_phone_number ?? contact.phone ?? "",
@@ -368,6 +382,16 @@ function SelfEditModalInner({
         detail: { table: "contacts", column, entityId: contact.id },
       }));
     }
+    // updateField moved `name` with them; keep the lifted copy and listeners in step.
+    if (changed.includes("first_name") || changed.includes("last_name")) {
+      updatedContact = {
+        ...updatedContact,
+        name: `${fields.first_name.trim()} ${fields.last_name.trim()}`.trim() || updatedContact.name,
+      };
+      window.dispatchEvent(new CustomEvent("csc:field-updated", {
+        detail: { table: "contacts", column: "name", entityId: contact.id },
+      }));
+    }
 
     // 2. Save visibility if changed
     const originalHidden = contact.hidden ?? false;
@@ -630,14 +654,29 @@ function SelfEditModalInner({
 
             {/* Contact fields */}
             <div>
-              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Name</label>
-              <input
-                type="text"
-                value={fields.name}
-                onChange={(e) => setFields((f) => ({ ...f, name: e.target.value }))}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#EE2A2E]/30 focus:border-[#EE2A2E]"
-                placeholder="Full name"
-              />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">First name</label>
+                  <input
+                    type="text"
+                    value={fields.first_name}
+                    onChange={(e) => setFields((f) => ({ ...f, first_name: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#EE2A2E]/30 focus:border-[#EE2A2E]"
+                    placeholder="First name"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Last name</label>
+                  <input
+                    type="text"
+                    value={fields.last_name}
+                    onChange={(e) => setFields((f) => ({ ...f, last_name: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#EE2A2E]/30 focus:border-[#EE2A2E]"
+                    placeholder="Last name"
+                  />
+                </div>
+              </div>
+              <p className="mt-1.5 text-xs text-gray-500">Your conference badge prints these.</p>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Email</label>

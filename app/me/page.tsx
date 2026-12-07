@@ -73,7 +73,7 @@ export default async function MyAccountPage() {
       userEmail
         ? (db as any)
             .from("contacts")
-            .select("id, name, role_title, email, work_email, work_phone_number, phone, hidden, directory_visibility, organization_id, circle_id")
+            .select("id, name, first_name, last_name, role_title, email, work_email, work_phone_number, phone, hidden, directory_visibility, organization_id, circle_id")
             .or(`email.eq.${userEmail},work_email.eq.${userEmail}`)
             .is("archived_at", null)
         : Promise.resolve({ data: [] }),
@@ -111,6 +111,8 @@ export default async function MyAccountPage() {
   const allContacts = ((allContactsResult as any).data ?? []) as Array<{
     id: string;
     name: string | null;
+    first_name: string | null;
+    last_name: string | null;
     role_title: string | null;
     email: string | null;
     work_email: string | null;
