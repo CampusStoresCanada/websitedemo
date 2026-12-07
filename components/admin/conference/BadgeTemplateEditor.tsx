@@ -18,7 +18,13 @@ import type {
   BadgeTextBindingKey,
   BadgeTemplateConfigV1,
 } from "@/lib/conference/badges/template";
-import { DEFAULT_VARIANT, normalizeBadgeTemplateConfig, seedLayoutsFor } from "@/lib/conference/badges/template";
+import {
+  DEFAULT_VARIANT,
+  backClearLineIn,
+  lanyardHoleRects,
+  normalizeBadgeTemplateConfig,
+  seedLayoutsFor,
+} from "@/lib/conference/badges/template";
 import { designPxFromPt, fitTextLayout, slotHeightDesignPx } from "@/lib/conference/badges/text-fit";
 
 type Props = {
@@ -313,6 +319,8 @@ export default function BadgeTemplateEditor({
   const dims = useMemo(() => designPx(config), [config]);
   const scale = PREVIEW_WIDTH / dims.width;
   const previewHeight = dims.height * scale;
+  const clearLineIn = backClearLineIn(config.canvas);
+  const backClearTopY = clearLineIn === null ? null : clearLineIn * config.canvas.dpi;
   // A registration type nobody has differentiated yet has no stored variant —
   // it inherits the default. Reading it directly returned undefined, which is
   // what crashed the editor the moment such a tab was clicked.
@@ -3983,7 +3991,9 @@ export default function BadgeTemplateEditor({
                       } ${selectedClass(layerId)}`}
                       style={{
                         left: block.x * scale,
-                        top: block.y * scale,
+                        // Drawn where it PRINTS: the renderer starts every back
+                        // block below the lanyard slots, whatever its y says.
+                        top: Math.max(block.y, backClearTopY ?? -Infinity) * scale,
                         width: block.width * scale,
                         minHeight: Math.max(18, fontSizePx * 1.3 * scale),
                         fontFamily: textFamilyStack(block.family, config.fonts),
@@ -4048,6 +4058,33 @@ export default function BadgeTemplateEditor({
                 ) : null}
               </>
             )}
+            {/* The holder printer's lanyard slots, on both faces: they go
+                through the card. On the back nothing in a block prints above
+                the dashed line; the front's day bands may be drilled through. */}
+            {lanyardHoleRects(config.canvas).map((hole, index) => (
+              <div
+                key={`lanyard-hole-${index}`}
+                aria-hidden
+                className="pointer-events-none absolute z-50 rounded-full border border-dashed border-cyan-600 bg-cyan-100/40"
+                style={{
+                  left: hole.leftIn * config.canvas.dpi * scale,
+                  top: hole.topIn * config.canvas.dpi * scale,
+                  width: hole.widthIn * config.canvas.dpi * scale,
+                  height: hole.heightIn * config.canvas.dpi * scale,
+                }}
+              />
+            ))}
+            {side === "back" && backClearTopY !== null ? (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 z-50 border-t border-dashed border-cyan-600"
+                style={{ top: backClearTopY * scale }}
+              >
+                <span className="absolute right-1 top-0.5 rounded bg-white/80 px-1 text-[9px] font-medium text-cyan-800">
+                  Lanyard slots: back prints below this line
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
 

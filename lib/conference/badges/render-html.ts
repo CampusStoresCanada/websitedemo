@@ -10,6 +10,7 @@ import {
   type BadgeTemplateConfigV1,
   type BadgeTextBindingKey,
   type LogoContentBox,
+  backClearLineIn,
   resolveBadgeVariant,
 } from "@/lib/conference/badges/template";
 import {
@@ -467,6 +468,39 @@ function familyCssFor(family: BadgeBackBlock["family"]): string {
 }
 
 /**
+ * The back's vertical rhythm, in em of the block's own size.
+ *
+ * ⛔ ONE set of numbers for the stylesheet AND the estimate below. The generator
+ * cannot measure text, so it predicts each row's height from these; if the CSS
+ * and the prediction drift apart, a full schedule either runs into the QR or is
+ * cut short when it would have fitted.
+ *
+ * 📏 Tightened 2026-12-07 (line 1.25 → 1.12, day gap 0.55 → 0.35) when the lanyard
+ * slots took the top 0.6875" of the back. The fullest delegate schedule (35 rows,
+ * Full Conference) then had to fit about 0.5" less height at the same 5.9pt type.
+ * Steve's worry was legibility on exactly those badges, so the type size stayed
+ * and the air between rows gave.
+ */
+const BACK_LINE_HEIGHT = 1.12;
+const BACK_HEAD_SIZE_EM = 0.86;
+const BACK_HEAD_GAP_EM = 0.45;
+const BACK_DAY_GAP_EM = 0.35;
+const BACK_GROUP_GAP_EM = 0.9;
+const BACK_MORE_GAP_EM = 0.3;
+/** Width of the right-aligned time column, plus the gap after it. */
+const BACK_TIME_COL_EM = 5.8;
+const BACK_TIME_GAP_EM = 0.5;
+/**
+ * Average advance of a character in the schedule face, in em, for predicting
+ * wraps. 📏 Gotham Book, 5.9pt, 2.75" column: "Tuesday Evening Trade Show ·
+ * Mississauga Ballroom A&D" wraps and "Meeting Block 1 · Mississauga Ballroom
+ * A&D" does not. 0.5 (the old figure) predicted neither wrap; 0.55 gets both.
+ */
+const BACK_CHAR_EM = 0.55;
+/** Space kept between the bottom of the schedule and the QR below it. */
+const BACK_FLOOR_GAP_IN = 0.06;
+
+/**
  * How a back block reads: the schedule and access summary. ⛔ ONE copy, shared
  * by the printed badge and the desk's schedule sticker (renderScheduleLabel),
  * so a reprinted schedule reads exactly like the printed ones.
@@ -475,50 +509,162 @@ const BACK_BLOCK_CSS = `
       .back-block {
         position: absolute;
         color: #14161a;
-        line-height: 1.25;
+        line-height: ${BACK_LINE_HEIGHT};
       }
       /* Flow groups stack; the gap is what keeps a long access summary from
          touching the schedule heading below it. */
-      .bb-group + .bb-group { margin-top: 1.1em; }
+      .bb-group + .bb-group { margin-top: ${BACK_GROUP_GAP_EM}em; }
       .bb-head {
         font-weight: 700;
         letter-spacing: 0.09em;
         text-transform: uppercase;
-        font-size: 0.86em;
-        margin-bottom: 0.5em;
+        font-size: ${BACK_HEAD_SIZE_EM}em;
+        margin-bottom: ${BACK_HEAD_GAP_EM}em;
       }
       .bb-day {
         font-weight: 700;
-        margin-top: 0.55em;
+        margin-top: ${BACK_DAY_GAP_EM}em;
       }
       .bb-item {
         display: flex;
-        gap: 0.5em;
+        gap: ${BACK_TIME_GAP_EM}em;
       }
       .bb-time {
         flex: 0 0 auto;
-        width: 5.8em;
+        width: ${BACK_TIME_COL_EM}em;
         text-align: right;
         font-variant-numeric: tabular-nums;
       }
       .bb-name { flex: 1 1 auto; }
       .bb-room { opacity: 0.62; }
       .bb-room::before { content: " · "; }
-      .bb-more { font-style: italic; opacity: 0.75; margin-top: 0.3em; }
+      .bb-more { font-style: italic; opacity: 0.75; margin-top: ${BACK_MORE_GAP_EM}em; }
       /* Operator wording (the QR caption, the venue's extra line) keeps the line
          breaks it was typed with. */
       .bb-row { white-space: pre-line; }`;
+
+type FlowGroup = { block: BadgeBackBlock; heading: string | null; rows: BackRow[] };
+
+/**
+ * Which rows of the flow column print, and how tall the column comes out.
+ *
+ * Every number is a PREDICTION in design px (see the constants above): heading,
+ * day gaps and wrapped rows all counted, because the old count of "one line per
+ * row" left a 35-row schedule about two lines taller than it thought it was.
+ *
+ * Two limits, both optional: `availablePx`, the room the card actually has (top
+ * of the column to whatever sits below it), and the operator's `maxLines` cap.
+ *
+ * ⛔ The first row that does not fit ends the column: it and everything after it
+ * are dropped AND COUNTED, so the card says "+ N more". The old loop skipped a
+ * long row and carried on, which could print Thursday's lunch with Thursday's
+ * trade show missing above it. A schedule with a hole in it reads as complete.
+ */
+function layoutFlowColumn(params: {
+  blocks: BadgeBackBlock[];
+  person: BadgePersonRecord;
+  venueAddress: string | null;
+  onsiteContact: { name: string; phone: string } | null;
+  dpi: number;
+  availablePx: number;
+}): { groups: FlowGroup[]; dropped: number; heightPx: number } {
+  const { blocks, person, venueAddress, onsiteContact, dpi, availablePx } = params;
+  const anchor = blocks[0];
+  const lineCap = anchor?.maxLines && anchor.maxLines > 0 ? anchor.maxLines : Infinity;
+  const anchorEm = anchor ? designPxFromPt(anchor.sizePt, dpi) : 0;
+  const moreRowPx = anchorEm * (BACK_MORE_GAP_EM + BACK_LINE_HEIGHT);
+
+  type Planned = { groupIndex: number; row: BackRow; px: number; lines: number; isDay: boolean };
+  const planned: Planned[] = [];
+  const groups: FlowGroup[] = [];
+  const groupHeadPx: number[] = [];
+  const groupHeadLines: number[] = [];
+
+  for (const block of blocks) {
+    const { heading, rows } = backBlockRows({ block, person, venueAddress, onsiteContact });
+    if (rows.length === 0) continue;
+    const em = designPxFromPt(block.sizePt, dpi);
+    const lineH = em * BACK_LINE_HEIGHT;
+    const fullChars = Math.max(12, Math.floor(anchor.width / (em * BACK_CHAR_EM)));
+    const nameChars = Math.max(
+      8,
+      Math.floor((anchor.width - em * (BACK_TIME_COL_EM + BACK_TIME_GAP_EM)) / (em * BACK_CHAR_EM))
+    );
+    const groupIndex = groups.length;
+    groups.push({ block, heading, rows: [] });
+    let headPx = groupIndex > 0 ? em * BACK_GROUP_GAP_EM : 0;
+    if (heading) headPx += em * BACK_HEAD_SIZE_EM * (BACK_LINE_HEIGHT + BACK_HEAD_GAP_EM);
+    groupHeadPx.push(headPx);
+    groupHeadLines.push(heading ? 1 : 0);
+    for (const row of rows) {
+      const isDay = row.html.includes('class="bb-day"');
+      const isItem = row.html.includes('class="bb-item"');
+      const chars = isItem ? nameChars : fullChars;
+      const lines = Math.max(1, Math.ceil(row.text.length / chars));
+      const px = lines * lineH + (isDay ? em * BACK_DAY_GAP_EM : 0);
+      planned.push({ groupIndex, row, px, lines, isDay });
+    }
+  }
+
+  // Fill in order until the first row that does not fit.
+  const fill = (roomPx: number, roomLines: number): number => {
+    let used = 0;
+    let lines = 0;
+    let kept = 0;
+    const headCounted = new Set<number>();
+    for (const item of planned) {
+      let px = item.px;
+      let ln = item.lines;
+      if (!headCounted.has(item.groupIndex)) {
+        px += groupHeadPx[item.groupIndex];
+        ln += groupHeadLines[item.groupIndex];
+      }
+      if (used + px > roomPx || lines + ln > roomLines) break;
+      headCounted.add(item.groupIndex);
+      used += px;
+      lines += ln;
+      kept += 1;
+    }
+    return kept;
+  };
+
+  let kept = fill(availablePx, lineCap);
+  if (kept < planned.length) {
+    // Something is cut, so the "+ N more" line needs its own room too.
+    kept = fill(availablePx - moreRowPx, lineCap - 1);
+    // A day heading with none of its events under it is noise.
+    while (kept > 0 && planned[kept - 1].isDay) kept -= 1;
+  }
+
+  let heightPx = 0;
+  const seen = new Set<number>();
+  for (const item of planned.slice(0, kept)) {
+    if (!seen.has(item.groupIndex)) {
+      seen.add(item.groupIndex);
+      heightPx += groupHeadPx[item.groupIndex];
+    }
+    groups[item.groupIndex].rows.push(item.row);
+    heightPx += item.px;
+  }
+  const dropped = planned.length - kept;
+  if (dropped > 0) heightPx += moreRowPx;
+  // A group whose rows were all cut still shows its heading only if it is the
+  // column's first group: an orphan heading lower down says nothing.
+  const shown = groups.filter((g, i) => g.rows.length > 0 || (i === 0 && g.heading));
+  return { groups: shown, dropped, heightPx };
+}
 
 /**
  * Every back block, laid out.
  *
  * Flow blocks share one column so a type with a long agenda pushes down instead
- * of colliding with whatever sits below it. The column has a line budget; rows
- * beyond it are TRUNCATED AND COUNTED, never silently cut, because a badge
+ * of colliding with whatever sits below it. The column starts at the first flow
+ * block's y, or at the lanyard-slot line if that is lower (`clearTopY`), and
+ * runs down to `floorY` when the caller knows what sits below it. Rows beyond
+ * that room are TRUNCATED AND COUNTED, never silently cut, because a badge
  * missing half an agenda looks exactly like one that never had it.
  *
- * Wrapped lines are ESTIMATED from character count — the generator cannot
- * measure text — so the budget is deliberately conservative.
+ * Pinned blocks keep their own place, but never above the slot line either.
  */
 function renderBackBlocks(params: {
   blocks: BadgeBackBlock[];
@@ -528,8 +674,13 @@ function renderBackBlocks(params: {
   dpi: number;
   scaleX: number;
   scaleY: number;
+  /** Design px: nothing in a block starts above this. */
+  clearTopY?: number | null;
+  /** Design px: the flow column ends above this. */
+  floorY?: number | null;
 }): string {
   const { blocks, person, venueAddress, onsiteContact, dpi, scaleX, scaleY } = params;
+  const clearTop = params.clearTopY ?? -Infinity;
   const flow = blocks.filter((b) => b.flow);
   const pinned = blocks.filter((b) => !b.flow);
   const out: string[] = [];
@@ -544,43 +695,26 @@ function renderBackBlocks(params: {
 
   if (flow.length > 0) {
     const anchor = flow[0];
-    const budget = anchor.maxLines && anchor.maxLines > 0 ? anchor.maxLines : Infinity;
-    // Rough advance width for the block's face; only used to predict wrapping.
-    const charsPerLine = Math.max(
-      12,
-      Math.floor(anchor.width / (designPxFromPt(anchor.sizePt, dpi) * 0.5))
-    );
-    let used = 0;
-    let dropped = 0;
-    const groups: string[] = [];
-
-    for (const block of flow) {
-      const { heading, rows } = backBlockRows({ block, person, venueAddress, onsiteContact });
-      if (rows.length === 0) continue;
-      const kept: BackRow[] = [];
-      if (heading) used += 1;
-      for (const row of rows) {
-        const lines = Math.max(1, Math.ceil(row.text.length / charsPerLine));
-        if (used + lines > budget) {
-          dropped += 1;
-          continue;
-        }
-        used += lines;
-        kept.push(row);
-      }
-      if (kept.length > 0 || heading) groups.push(renderOne(block, kept, heading));
-    }
+    const top = Math.max(anchor.y, clearTop);
+    const floor = params.floorY ?? null;
+    const { groups, dropped } = layoutFlowColumn({
+      blocks: flow,
+      person,
+      venueAddress,
+      onsiteContact,
+      dpi,
+      availablePx: floor === null ? Infinity : Math.max(0, floor - top),
+    });
+    const html = groups.map((g) => renderOne(g.block, g.rows, g.heading));
     if (dropped > 0) {
-      groups.push(
-        `<div class="bb-more">+ ${dropped} more — see the full programme</div>`
-      );
+      html.push(`<div class="bb-more">+ ${dropped} more — see the full programme</div>`);
     }
     out.push(
       `<div class="back-block" style="left:${anchor.x * scaleX}px;top:${
-        anchor.y * scaleY
+        top * scaleY
       }px;width:${anchor.width * scaleX}px;font-size:${
         designPxFromPt(anchor.sizePt, dpi) * scaleX
-      }px;">${groups.join("")}</div>`
+      }px;">${html.join("")}</div>`
     );
   }
 
@@ -589,12 +723,26 @@ function renderBackBlocks(params: {
     if (rows.length === 0) continue;
     out.push(
       `<div class="back-block" style="left:${block.x * scaleX}px;top:${
-        block.y * scaleY
+        Math.max(block.y, clearTop) * scaleY
       }px;width:${block.width * scaleX}px;">${renderOne(block, rows, heading)}</div>`
     );
   }
 
   return out.join("");
+}
+
+/**
+ * Where the back's flow column must stop: just above the first thing below its
+ * top (the QR, or a pinned block such as the QR caption), less a small gap.
+ * Null when nothing sits below it.
+ */
+function backFlowFloorY(back: BadgeTemplateConfigV1["back"], topY: number, dpi: number): number | null {
+  const below = [
+    back.qr.y,
+    ...(back.blocks ?? []).filter((b) => !b.flow).map((b) => b.y),
+  ].filter((y) => Number.isFinite(y) && y > topY);
+  if (below.length === 0) return null;
+  return Math.min(...below) - BACK_FLOOR_GAP_IN * dpi;
 }
 
 function renderFreeTextLayer(params: {
@@ -623,28 +771,69 @@ function renderFreeTextLayer(params: {
   return `<div class="slot-text" style="left:${left}px;top:${top}px;width:${width}px;font-family:${familyCss};font-weight:${textLayer.weight};font-size:${sizePx}px;line-height:${lineHeight};opacity:${opacity};transform:rotate(${rotation}deg);transform-origin:top left;white-space:pre-wrap;">${text}</div>`;
 }
 
-function renderCropMarks(params: { pageWidthIn: number; pageHeightIn: number; bleedIn: number }): string {
+/**
+ * Trim marks, drawn OUTSIDE the trim in the bleed and pointing away from the card.
+ *
+ * ⛔ They used to be L-brackets whose corner sat ON the trim corner with both arms
+ * running INTO the card. Martini Vispak's print department crossed that out on a
+ * printed sample (2026-12-04, "corrections for print"): any drift in the cut leaves
+ * a black line on a finished badge. Their ticked version is the standard one: at
+ * each corner a short tick on the trim line, out in the bleed, with a gap before
+ * the corner so the cut never touches ink.
+ *
+ * Gap and tick each take half the bleed, which is what the ticked sample measured
+ * on a 1/8" bleed. No bleed means nowhere outside the trim to draw, so no marks.
+ */
+export function cropMarkRects(params: {
+  pageWidthIn: number;
+  pageHeightIn: number;
+  bleedIn: number;
+}): Array<{ leftIn: number; topIn: number; widthIn: number; heightIn: number }> {
   const { pageWidthIn, pageHeightIn, bleedIn } = params;
+  if (!(bleedIn > 0)) return [];
+  const gapIn = bleedIn / 2;
+  const tickIn = bleedIn - gapIn;
+  // A hairline centred on the trim line rather than hanging off one side of it.
+  const stroke = 0.5 / 72;
+  const half = stroke / 2;
   const trimLeft = bleedIn;
   const trimTop = bleedIn;
   const trimRight = Math.max(trimLeft, pageWidthIn - bleedIn);
   const trimBottom = Math.max(trimTop, pageHeightIn - bleedIn);
-  const markLen = Math.max(0.08, Math.min(0.18, bleedIn));
-  const thicknessPt = 0.5;
+  const rects: Array<{ leftIn: number; topIn: number; widthIn: number; heightIn: number }> = [];
+  for (const x of [trimLeft, trimRight]) {
+    for (const y of [trimTop, trimBottom]) {
+      const outwardX = x === trimLeft ? -1 : 1;
+      const outwardY = y === trimTop ? -1 : 1;
+      // Horizontal tick: on the trim's y, out past the trim's x.
+      rects.push({
+        leftIn: outwardX < 0 ? x - gapIn - tickIn : x + gapIn,
+        topIn: y - half,
+        widthIn: tickIn,
+        heightIn: stroke,
+      });
+      // Vertical tick: on the trim's x, out past the trim's y.
+      rects.push({
+        leftIn: x - half,
+        topIn: outwardY < 0 ? y - gapIn - tickIn : y + gapIn,
+        widthIn: stroke,
+        heightIn: tickIn,
+      });
+    }
+  }
+  return rects;
+}
 
-  return `
-    <div class="crop-mark crop-h" style="left:${trimLeft}in;top:${trimTop}in;width:${markLen}in;height:${thicknessPt}pt;"></div>
-    <div class="crop-mark crop-v" style="left:${trimLeft}in;top:${trimTop}in;width:${thicknessPt}pt;height:${markLen}in;"></div>
-
-    <div class="crop-mark crop-h" style="left:${trimRight - markLen}in;top:${trimTop}in;width:${markLen}in;height:${thicknessPt}pt;"></div>
-    <div class="crop-mark crop-v" style="left:${trimRight}in;top:${trimTop}in;width:${thicknessPt}pt;height:${markLen}in;"></div>
-
-    <div class="crop-mark crop-h" style="left:${trimLeft}in;top:${trimBottom}in;width:${markLen}in;height:${thicknessPt}pt;"></div>
-    <div class="crop-mark crop-v" style="left:${trimLeft}in;top:${trimBottom - markLen}in;width:${thicknessPt}pt;height:${markLen}in;"></div>
-
-    <div class="crop-mark crop-h" style="left:${trimRight - markLen}in;top:${trimBottom}in;width:${markLen}in;height:${thicknessPt}pt;"></div>
-    <div class="crop-mark crop-v" style="left:${trimRight}in;top:${trimBottom - markLen}in;width:${thicknessPt}pt;height:${markLen}in;"></div>
-  `;
+function renderCropMarks(params: { pageWidthIn: number; pageHeightIn: number; bleedIn: number }): string {
+  const r = (n: number) => Number(n.toFixed(5));
+  return cropMarkRects(params)
+    .map(
+      (m) =>
+        `<div class="crop-mark" style="left:${r(m.leftIn)}in;top:${r(m.topIn)}in;width:${r(
+          m.widthIn
+        )}in;height:${r(m.heightIn)}in;"></div>`
+    )
+    .join("");
 }
 
 export function renderBadgeHtml(options: RenderBadgeOptions): string {
@@ -906,6 +1095,11 @@ export function renderBadgeHtml(options: RenderBadgeOptions): string {
         })
       )
       .join("");
+    // The lanyard slots go through the card; the back's blocks start below them.
+    const clearLineIn = backClearLineIn(template.canvas);
+    const backClearTopY = clearLineIn === null ? null : clearLineIn * template.canvas.dpi;
+    const firstFlow = (back.blocks ?? []).find((b) => b.flow);
+    const backFlowTopY = Math.max(firstFlow?.y ?? 0, backClearTopY ?? -Infinity);
     const renderedBackText = (back.textLayers ?? [])
       .map((textLayer) =>
         renderFreeTextLayer({
@@ -936,6 +1130,8 @@ export function renderBadgeHtml(options: RenderBadgeOptions): string {
       dpi: template.canvas.dpi,
       scaleX,
       scaleY,
+      clearTopY: backClearTopY,
+      floorY: backFlowFloorY(back, backFlowTopY, template.canvas.dpi),
     })}
     ${frontMapBg ? `<div class="map-credit">© Mapbox © OpenStreetMap</div>` : ""}
   </div>
@@ -1329,32 +1525,17 @@ export function renderScheduleLabel(params: {
   );
   const body = renderBackBlocks({ blocks, person, venueAddress: null, onsiteContact: null, dpi, scaleX: K, scaleY: K });
 
-  // Estimate the column's height in CSS px, mirroring renderBackBlocks' budget.
-  const anchor = blocks[0];
-  const em = designPxFromPt(anchor.sizePt, dpi) * K;
-  const charsPerLine = Math.max(12, Math.floor(anchor.width / (designPxFromPt(anchor.sizePt, dpi) * 0.5)));
-  const budget = anchor.maxLines && anchor.maxLines > 0 ? anchor.maxLines : Infinity;
-  let lines = 0;
-  let extraEm = 0;
-  let groups = 0;
-  for (const block of blocks) {
-    const { heading, rows } = backBlockRows({ block, person, venueAddress: null, onsiteContact: null });
-    if (rows.length === 0) continue;
-    groups += 1;
-    if (heading) {
-      lines += 1;
-      extraEm += 0.5;
-    }
-    for (const row of rows) {
-      const wrapped = Math.max(1, Math.ceil(row.text.length / charsPerLine));
-      if (lines + wrapped > budget) continue;
-      lines += wrapped;
-      if (row.html.includes('class="bb-day"')) extraEm += 0.55;
-    }
-  }
-  extraEm += Math.max(0, groups - 1) * 1.1;
+  // The column's height, predicted the same way the printed back predicts it.
+  const { heightPx } = layoutFlowColumn({
+    blocks,
+    person,
+    venueAddress: null,
+    onsiteContact: null,
+    dpi,
+    availablePx: Infinity,
+  });
   // 📏 +8%: measured 103.7 mm of real text where the bare estimate said ~103.
-  const contentPx = (lines * 1.25 + extraEm) * em * 1.08;
+  const contentPx = heightPx * K * 1.08;
   const naturalMm = Math.ceil(((pad * K + contentPx + pad * K) * 25.4) / 96);
 
   // ⛔ It must FIT THE CARD: from the top of the schedule area down to the QR,
@@ -1362,7 +1543,11 @@ export function renderScheduleLabel(params: {
   // wraps more and runs longer than it does on a printed badge — 📏 a Full
   // Conference schedule measured 104 mm against ~95 mm of room. Too long:
   // scale the whole sticker down to the room, never into the QR.
-  const roomMm = Math.max(20, ((template.back.qr.y - flow[0].y) / dpi) * 25.4 - 2);
+  // ⛔ And never into the lanyard slots: a spare card is punched like any other,
+  // so the sticker's room starts where the printed schedule's does.
+  const clearLineIn = backClearLineIn(template.canvas);
+  const areaTop = Math.max(flow[0].y, clearLineIn === null ? -Infinity : clearLineIn * dpi);
+  const roomMm = Math.max(20, ((template.back.qr.y - areaTop) / dpi) * 25.4 - 2);
   const scale = naturalMm > roomMm ? roomMm / naturalMm : 1;
   const heightMm = Math.ceil(naturalMm * scale);
 

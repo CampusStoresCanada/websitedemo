@@ -135,6 +135,33 @@ export type BadgeVariantLayout = {
   back: BadgeBackConfig;
 };
 
+/**
+ * The slots the holder printer punches through the card for the lanyard clips.
+ *
+ * ⛔ Measured from the TRIM, the way the printer measures them, never from the
+ * bleed edge. Stored as the printer's measurements (slot size and where it sits),
+ * not as a derived "keep clear" number, so a different holder is a matter of
+ * typing in its sheet.
+ *
+ * The slots go through both faces. On the FRONT that is accepted: the day bands
+ * across the top can be drilled through (Stephen, 2026-12-07). On the BACK it is
+ * not: the slots cut the top of the schedule off, which is what Martini Vispak
+ * found on their printed sample (2026-12-04). So nothing on the back's derived
+ * blocks starts above `backClearLineIn`.
+ */
+export type BadgeLanyardHoles = {
+  /** Slot width. */
+  widthIn: number;
+  /** Slot height. */
+  heightIn: number;
+  /** Trim top to the top of the slot. */
+  fromTopIn: number;
+  /** Trim side to the slot's outer end; one slot each side. */
+  fromSideIn: number;
+  /** Blank space the printer wants below the slot before anything prints. */
+  clearanceIn: number;
+};
+
 export type BadgeTemplateConfigV1 = {
   schema: "badge_template_config_v1";
   canvas: {
@@ -142,6 +169,8 @@ export type BadgeTemplateConfigV1 = {
     heightIn: number;
     bleedIn: number;
     dpi: number;
+    /** Null when the holder is not punched. */
+    lanyardHoles?: BadgeLanyardHoles | null;
   };
   fonts: {
     primary: string;
@@ -532,6 +561,65 @@ export const DEFAULT_BADGE_TEMPLATE_CONFIG_V1: BadgeTemplateConfigV1 = {
     ],
   },
 };
+
+/** A half-typed or nonsensical hole sheet is no holes, not a guess at one. */
+export function normalizeLanyardHoles(value: unknown): BadgeLanyardHoles | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const read = (key: keyof BadgeLanyardHoles, allowZero: boolean): number | null => {
+    const n = typeof raw[key] === "number" ? (raw[key] as number) : Number(raw[key]);
+    if (!Number.isFinite(n)) return null;
+    return n > 0 || (allowZero && n === 0) ? n : null;
+  };
+  const widthIn = read("widthIn", false);
+  const heightIn = read("heightIn", false);
+  const fromTopIn = read("fromTopIn", true);
+  const fromSideIn = read("fromSideIn", true);
+  const clearanceIn = read("clearanceIn", true);
+  if (
+    widthIn === null ||
+    heightIn === null ||
+    fromTopIn === null ||
+    fromSideIn === null ||
+    clearanceIn === null
+  ) {
+    return null;
+  }
+  return { widthIn, heightIn, fromTopIn, fromSideIn, clearanceIn };
+}
+
+/**
+ * Where the back's printable area starts, in inches from the top of the PAGE
+ * (bleed included, the coordinate space every layer uses). Null when the holder
+ * is not punched.
+ *
+ * 📏 Martini Vispak, 2026-12-04: 0.5" × 0.1875" slots, 0.25" in from the top and
+ * sides, 0.25" clear below them, which puts the line 0.6875" below the trim.
+ */
+export function backClearLineIn(canvas: BadgeTemplateConfigV1["canvas"]): number | null {
+  const holes = canvas.lanyardHoles;
+  if (!holes) return null;
+  return canvas.bleedIn + holes.fromTopIn + holes.heightIn + holes.clearanceIn;
+}
+
+/** The two slots in page inches, for anything that draws them. */
+export function lanyardHoleRects(
+  canvas: BadgeTemplateConfigV1["canvas"]
+): Array<{ leftIn: number; topIn: number; widthIn: number; heightIn: number }> {
+  const holes = canvas.lanyardHoles;
+  if (!holes) return [];
+  const top = canvas.bleedIn + holes.fromTopIn;
+  const trimRight = canvas.widthIn - canvas.bleedIn;
+  return [
+    { leftIn: canvas.bleedIn + holes.fromSideIn, topIn: top, widthIn: holes.widthIn, heightIn: holes.heightIn },
+    {
+      leftIn: trimRight - holes.fromSideIn - holes.widthIn,
+      topIn: top,
+      widthIn: holes.widthIn,
+      heightIn: holes.heightIn,
+    },
+  ];
+}
 
 export function normalizeBadgeTemplateConfig(
   value: unknown
@@ -971,6 +1059,7 @@ export function normalizeBadgeTemplateConfig(
     canvas: {
       ...DEFAULT_BADGE_TEMPLATE_CONFIG_V1.canvas,
       ...(source.canvas ?? {}),
+      lanyardHoles: normalizeLanyardHoles(source.canvas?.lanyardHoles),
     },
     fonts: {
       ...DEFAULT_BADGE_TEMPLATE_CONFIG_V1.fonts,
