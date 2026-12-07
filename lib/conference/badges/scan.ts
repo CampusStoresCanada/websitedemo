@@ -19,6 +19,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { ORG_PROFILE_RESOLVABLE_STATUSES } from "@/lib/membership/status";
 import { findBadgeTokenRow } from "@/lib/conference/badges/tokens";
 import { loadSeatHoldings } from "@/lib/conference/seats";
+import { badgeNames } from "@/lib/conference/badges/arrangement";
 import {
   getBadgeScanRules,
   type BadgeScanRules,
@@ -86,7 +87,10 @@ export type ScannedBadge = {
   conferenceYear: number | null;
   conferenceEdition: string | null;
   personId: string;
+  /** The name the badge prints (see seatNames), not the one typed when the seat was made. */
   displayName: string | null;
+  /** The given name the badge prints: what a consent email greets them by. */
+  firstName: string | null;
   /** The person's own contact row — what /api/circle/profile/[contactId] needs. */
   contactId: string | null;
   organizationId: string | null;
@@ -105,6 +109,26 @@ export type Scanner = {
   organizationName: string | null;
   organizationType: string | null;
 };
+
+/**
+ * The name the badge prints for a seat, for everything a scan shows.
+ *
+ * ⛔ Not `conference_people.display_name`. That is what was typed when the seat
+ * was made, and the relinks that move a seat to another contact leave it behind:
+ * on the CSC 2027 print file (2026-12-07) Melanie Brown's badge would have
+ * scanned as "Kathleen Williams", Charlotte Gerroir's as "Charlotte O'Donovan",
+ * and Nelson Smith's as his email address. The badge, the desk sticker and the
+ * people list already read the contact (badgeNames); a scan says what the
+ * badge in your hand says. The typed name is only for a seat with no contact,
+ * or a contact with no name.
+ */
+export function seatNames(
+  row: Record<string, unknown>,
+  contact: { first_name: string | null; last_name: string | null } | null
+): { firstName: string | null; lastName: string | null; displayName: string | null } {
+  const fromContact = contact ? badgeNames(row, contact) : null;
+  return fromContact?.displayName ? fromContact : badgeNames(row, null);
+}
 
 /**
  * Find the badge a scanned token belongs to.
@@ -136,6 +160,19 @@ export async function resolveScanToken(token: string): Promise<ScannedBadge | nu
     .maybeSingle();
   if (!person) return null;
 
+  // contact_id first: it is the FK-enforced column.
+  const contactId =
+    (typeof person.contact_id === "string" && person.contact_id) ||
+    (typeof person.canonical_person_id === "string" && person.canonical_person_id) ||
+    null;
+  const { data: contact } = contactId
+    ? await db.from("contacts").select("first_name, last_name").eq("id", contactId).maybeSingle()
+    : { data: null };
+  const names = seatNames(
+    person as Record<string, unknown>,
+    contact ? { first_name: contact.first_name ?? null, last_name: contact.last_name ?? null } : null
+  );
+
   let organizationName: string | null = null;
   let organizationSlug: string | null = null;
   let organizationType: string | null = null;
@@ -158,12 +195,9 @@ export async function resolveScanToken(token: string): Promise<ScannedBadge | nu
     conferenceYear: (instance?.year as number) ?? null,
     conferenceEdition: (instance?.edition_code as string) ?? null,
     personId: person.id as string,
-    displayName: (person.display_name as string) ?? null,
-    // contact_id first: it is the FK-enforced column.
-    contactId:
-      (typeof person.contact_id === "string" && person.contact_id) ||
-      (typeof person.canonical_person_id === "string" && person.canonical_person_id) ||
-      null,
+    displayName: names.displayName,
+    firstName: names.firstName,
+    contactId,
     organizationId: (person.organization_id as string) ?? null,
     organizationName,
     organizationSlug,
@@ -580,21 +614,26 @@ export async function loadLeadsForOrganization(organizationId: string): Promise<
   const { data } = await db
     .from("conference_lead_disclosures")
     .select(
-      "id, status, requested_at, conference_people:member_person_id(display_name, contact_email, organizations:organization_id(name))"
+      "id, status, requested_at, conference_people:member_person_id(display_name, contact_email, contact:contacts!conference_people_contact_id_fkey(first_name, last_name), organizations:organization_id(name))"
     )
     .eq("vendor_organization_id", organizationId)
     .order("requested_at", { ascending: false });
 
   return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
     const person = row.conference_people as
-      | { display_name?: string; contact_email?: string; organizations?: { name?: string } | null }
+      | {
+          display_name?: string;
+          contact_email?: string;
+          contact?: { first_name: string | null; last_name: string | null } | null;
+          organizations?: { name?: string } | null;
+        }
       | null;
     const released = row.status === "released";
     return {
       id: row.id as string,
       status: row.status as string,
       requestedAt: row.requested_at as string,
-      personName: person?.display_name ?? "Attendee",
+      personName: (person && seatNames(person, person.contact ?? null).displayName) || "Attendee",
       organizationName: person?.organizations?.name ?? null,
       email: released ? (person?.contact_email ?? null) : null,
     };

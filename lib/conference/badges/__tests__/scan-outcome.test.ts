@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideScanDirection } from "@/lib/conference/badges/scan";
+import { decideScanDirection, seatNames } from "@/lib/conference/badges/scan";
 import type { ScanClassificationPolicy } from "@/lib/conference/badges/scan";
 import {
   DEFAULT_SCAN_DESTINATIONS,
@@ -179,5 +179,28 @@ describe("the self-scan destination", () => {
     expect(stored.destinations.self).toBe("map");
     // ...while a direction it says nothing about takes the new default.
     expect(stored.destinations.attendeeToAttendee).toBe("circle");
+  });
+});
+
+/**
+ * A scan names the person the badge in your hand names. Three CSC 2027 seats
+ * (2026-12-07) carried a name typed before their contact changed.
+ */
+describe("the name a scan shows", () => {
+  it("is the contact's, when the seat was moved to someone else", () => {
+    const seat = { display_name: "Kathleen Williams" };
+    expect(seatNames(seat, { first_name: "Melanie", last_name: "Brown" }).displayName).toBe("Melanie Brown");
+  });
+
+  it("is the contact's, not an email typed in the name box", () => {
+    const seat = { display_name: "nelson.smith@kivuto.com" };
+    const names = seatNames(seat, { first_name: "Nelson", last_name: "Smith" });
+    expect(names.displayName).toBe("Nelson Smith");
+    expect(names.firstName).toBe("Nelson");
+  });
+
+  it("falls back to the typed name only when there is no contact name to read", () => {
+    expect(seatNames({ display_name: "Walk Up" }, null).displayName).toBe("Walk Up");
+    expect(seatNames({ display_name: "Walk Up" }, { first_name: " ", last_name: null }).firstName).toBe("Walk");
   });
 });

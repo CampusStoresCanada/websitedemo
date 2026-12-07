@@ -116,13 +116,13 @@ export async function confirmBadgeScan(token: string): Promise<ScanActionResult>
     const db = createAdminClient();
     const { data: person } = await db
       .from("conference_people")
-      .select("contact_email, display_name")
+      .select("contact_email")
       .eq("id", badge.personId)
       .maybeSingle();
-    const displayName = (person?.display_name as string | null) ?? null;
     await notifyMemberOfPendingDisclosure({
       memberEmail: (person?.contact_email as string | null) ?? null,
-      memberFirstName: displayName ? displayName.trim().split(/\s+/)[0] : null,
+      // The name on their badge, not the one typed when the seat was made.
+      memberFirstName: badge.firstName,
       vendorName: scanner.organizationName,
     });
   }
