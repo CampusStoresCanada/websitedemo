@@ -31,15 +31,17 @@ export const metadata = {
 };
 
 /**
- * Topics in, then the members' vote, then the refunds.
+ * Pitches in by the deadline, the board screens them, staff schedule them, and
+ * members RSVP to the talks and pick the tables.
  *
- * Steve: "We collect the $250 up front. Voting takes place in December, please
- * have your pitch in by December 4th. The members vote the next week, we
- * announce the winners and refund right after."
+ * ⛔ No member vote on presentations (board, 2026-12-07, Board Stuff "Approval
+ * Needed: Big Ideas Day Post"). Partners paid for their slots; an RSVP only
+ * says who plans to be in the room. A deposit comes back only for a pitch that
+ * does not go ahead. It replaced Steve's "The members vote the next week, we
+ * announce the winners and refund right after", which is still what the
+ * partner invitation emails say.
  *
  * The emails carry the same deadline. December 4 2026 is a Friday, checked.
- * The vote week is deliberately "the following week" rather than a second date,
- * matching the wording in all five emails.
  */
 const PITCH_DEADLINE = { iso: "2026-12-04", label: "Friday, December 4" };
 
@@ -455,11 +457,16 @@ export default async function BigIdeasDayPage({
 
         {/*
           Moved here from above the lists, 2026-11-20, so a member reaches the
-          first thing they can vote on without reading five paragraphs. The
+          first thing they can choose without reading five paragraphs. The
           words are the ones the board carried; only the place changed.
+          2026-12-07: "Voting and picking" became RSVPs and picks (see top).
         */}
-        <h3 className="mt-6 text-sm font-semibold text-gray-900">Voting and picking</h3>
+        <h3 className="mt-6 text-sm font-semibold text-gray-900">RSVPs and picks</h3>
         <div className="mt-2 space-y-3 text-sm leading-relaxed text-gray-700">
+          <p>
+            An RSVP to a presentation tells us you plan to be in the room. It isn&apos;t a
+            vote, and it doesn&apos;t decide which presentations run.
+          </p>
           <p>
             If none of it appeals, say so, because that tells us something silence
             doesn&apos;t. Either way come back later, since people keep adding and the list
@@ -467,7 +474,7 @@ export default async function BigIdeasDayPage({
           </p>
           <p>
             Picking a table conversation isn&apos;t a ballot and it isn&apos;t binding on us.
-            We aren&apos;t choosing on votes alone, we might fold two topics together when
+            We aren&apos;t choosing on picks alone, we might fold two topics together when
             they&apos;re really the same conversation, and we&apos;ll place things so the day
             holds together. What your picks do is tell us what people actually want to spend
             an hour on, which is the thing we can&apos;t guess from here.

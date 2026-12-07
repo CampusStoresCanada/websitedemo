@@ -142,7 +142,7 @@ export default function BigIdeasPitchesPanel({ board, fixtures }: { board: Staff
         where={board.talksRoom}
         empty="No presentations pitched yet."
         topics={presentations}
-        tally="vote"
+        tally="RSVP"
         renderControls={(topic) => (
           <select
             aria-label={`Time for ${topic.title}`}
@@ -210,7 +210,7 @@ function Group({
   where: string | null;
   empty: string;
   topics: StaffTopic[];
-  tally: "vote" | "pick";
+  tally: "RSVP" | "pick";
   renderControls: (topic: StaffTopic) => React.ReactNode;
   busyId: string | null;
   onPlace: Place;

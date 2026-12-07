@@ -77,18 +77,18 @@ export default function TopicBoard({
     {
       key: "presentations",
       heading: "Presentations",
-      // What it is, then what THIS reader does about it. A member votes; a
+      // What it is, then what THIS reader does about it. A member RSVPs; a
       // partner pitches (and only the partner hears about the deposit).
       about:
         `A partner presents for ${presentationMinutes} minutes in ${roomPhrase("talks", talksRoom)}, ` +
         `then stays in the room for questions. ` +
         // The deposit is not here. A partner gets it once, in the note beside
         // their own Pitch button; nobody else gets it at all.
-        (canVote ? `Vote for the ones you want to see.` : `Member stores vote for the ones they want to see.`),
+        (canVote ? `RSVP to the ones you plan to attend.` : `Member stores RSVP to the ones they plan to attend.`),
       // Whose list this is to add to.
       proposer: "partner" as const,
       empty: "No presentations pitched yet.",
-      signInMessage: "Sign in to pitch a presentation or vote on one.",
+      signInMessage: "Sign in to pitch a presentation or RSVP to one.",
       topics: presentations,
     },
     {
@@ -163,25 +163,31 @@ export default function TopicBoard({
         wording go through there, so the page and the five invitation emails
         stay in step.
 
-        ⛔ Two verbs, one per list (Steve, 2026-11-20: "Vote on
-        presentations"). A presentation carries a deposit that comes back if
-        it is not chosen, so members VOTE on those. A table conversation is
-        still a PICK: a signal, not a count that wins, and a table can take
-        every pick and still not run. Do not let "vote" leak onto the tables.
+        ⛔ Two verbs, one per list. Members RSVP to presentations and PICK
+        table conversations. Nobody VOTES on anything on this board.
+
+        The board decided this 2026-12-07 (Board Stuff, "Approval Needed: Big
+        Ideas Day Post"): partners paid for their slots, so members do not vote
+        on them; the board screens pitches and staff schedule them, and an
+        RSVP only says "I plan to be in the room". It replaced "Vote on
+        presentations" (Steve, 2026-11-20). Same chips, same ballot, same
+        store: only the words changed. A table pick is still a signal, not a
+        count that wins, and a table can take every pick and still not run.
       */}
       <h2 className="text-lg font-semibold text-gray-900">What gets talked about is up to you</h2>
       {canVote ? (
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-600">
           {/* The longer explanation lives under "How it works" at the foot of the page. */}
-          Vote for the presentations you want to see and pick the table conversations
+          RSVP to the presentations you plan to attend and pick the table conversations
           you&apos;d want to sit at. Choose as many as you like, and if something&apos;s
           missing, add it.
         </p>
       ) : (
         <p className="mt-1 max-w-2xl text-sm text-gray-600">
           The topics below come from members and from partners. Partners pitch
-          presentations and members put forward table conversations. Member stores vote
-          on the presentations and pick the table conversations they want to sit at.
+          presentations and members put forward table conversations. Member stores RSVP
+          to the presentations they plan to attend and pick the table conversations they
+          want to sit at.
         </p>
       )}
 
@@ -241,6 +247,12 @@ export default function TopicBoard({
                       the top one runs, which is the promise we cannot keep.
                       `topic.votes` still comes back for staff, who do need it.
                     */}
+                    {/* Says what the click meant: an RSVP on a talk, a pick on a table. */}
+                    {picked ? (
+                      <span className="shrink-0 rounded-full bg-[#EE2A2E] px-2.5 py-0.5 text-xs font-medium text-white">
+                        {group.key === "presentations" ? "Going" : "Picked"}
+                      </span>
+                    ) : null}
                   </div>
                 </Chip>
               </li>
@@ -269,9 +281,10 @@ export default function TopicBoard({
             <>
               {group.proposer === "partner" && deadlineLabel ? (
                 <p className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm leading-relaxed text-gray-700">
-                  Pitch a presentation with a $250 deposit by <strong>{deadlineLabel}</strong>. Member
-                  stores vote the following week, we announce what is running straight after, and
-                  any deposit on a presentation that is not chosen comes back then.
+                  Pitch a presentation with a $250 deposit by <strong>{deadlineLabel}</strong>. The
+                  board reviews each pitch, and we schedule the ones that go ahead and tell you your
+                  time. Member stores RSVP to the talks they plan to attend. If your presentation
+                  doesn&apos;t go ahead, your deposit comes back.
                 </p>
               ) : null}
               {canPropose ? (
@@ -315,11 +328,11 @@ export default function TopicBoard({
           {status === "saving" ? <span className="text-gray-500">Saving…</span> : null}
           {status === "saved" ? (
             <span className="text-green-700">
-              {chosen.length === 0 ? "Noted — nothing here yet." : `Saved: ${chosen.length} picked.`}
+              {chosen.length === 0 ? "Noted: nothing here yet." : "Saved."}
             </span>
           ) : null}
           {status === "idle" && voted && chosen.length === 0 ? (
-            <span className="text-gray-500">You haven&apos;t picked any of these.</span>
+            <span className="text-gray-500">You haven&apos;t chosen any of these.</span>
           ) : null}
           {error ? <span className="text-red-700">{error}</span> : null}
         </div>

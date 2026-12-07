@@ -308,7 +308,7 @@ export async function saveTopicBallot(params: {
     .eq("id", params.organizationId)
     .maybeSingle();
   if (org?.type !== "Member") {
-    return { success: false, error: "Only member stores vote on topics." };
+    return { success: false, error: "Only member stores can RSVP to presentations or pick table conversations." };
   }
 
   const { data: ballot, error: ballotError } = await db
