@@ -897,7 +897,10 @@ export async function fulfilConferenceOrder(
     }
   }
 
-  if (conferenceId && orgId && userId) {
+  // ⛔ Not for an invoice: its cart was emptied when it was issued
+  // (createConferenceCheckout). Weeks later the same person may have a new
+  // cart for this org, and this would delete it.
+  if (conferenceId && orgId && userId && params.source !== "invoice") {
     const { error: cartClearError } = await db
       .from("cart_items")
       .delete()
@@ -1092,13 +1095,12 @@ async function handleInvoicePaid(
           conferenceId: (order.conference_id as string | null) ?? null,
           orgId: (order.organization_id as string | null) ?? null,
           /**
-           * ⛔ Without this the invoice path silently loses two things, both
-           * gated on `conferenceId && orgId && userId` inside
-           * fulfilConferenceOrder: the cart is never cleared (so the buyer's
-           * cart keeps the booth they just paid for), and
-           * triggerConferencePaymentConfirmation never fires — they pay and
-           * hear nothing. The card path passes it from the Stripe session;
-           * here it comes off the order row, which has had it all along.
+           * ⛔ Without this triggerConferencePaymentConfirmation, gated on
+           * `conferenceId && orgId && userId` inside fulfilConferenceOrder,
+           * never fires — they pay and hear nothing. (The cart is not cleared
+           * here: an invoice empties it when it is issued.) The card path
+           * passes it from the Stripe session; here it comes off the order
+           * row, which has had it all along.
            */
           userId: (order.user_id as string | null) ?? null,
           checkoutSessionId: null,

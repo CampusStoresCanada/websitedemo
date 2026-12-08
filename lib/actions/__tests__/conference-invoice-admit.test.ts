@@ -118,7 +118,7 @@ vi.mock("../../comms/conference-triggers", () => ({
   triggerConferencePaymentConfirmation: vi.fn(),
 }));
 
-import { createConferenceCheckout } from "../conference-commerce";
+import { clearCart, createConferenceCheckout } from "../conference-commerce";
 import { makeFakeDb, callsFor, type QueryResult } from "../../test/fake-supabase";
 
 const INVOICE_INPUT = {
@@ -271,6 +271,43 @@ describe("invoicing at the desk — who may, and what it grants", () => {
     expect(updates).toContainEqual(expect.objectContaining({ expires_at: null }));
   });
 
+  it("⛔ empties the cart once the invoice is out", async () => {
+    // Everything in the cart is on the invoice and minted. Left full, the desk
+    // sees a cart to check out again (a second invoice for the same seats),
+    // and its Clear Cart cancelled this order (VIU, Kivuto, Milburn,
+    // 2026-12-08). invoice.paid no longer clears it, so this is the one place.
+    const { db, recorded } = makeFakeDb(invoiceQueues(), ORDER_RPC);
+    createAdminClientMock.mockReturnValue(db);
+
+    const result = await createConferenceCheckout(INVOICE_INPUT);
+
+    expect(result.success).toBe(true);
+    const cartDeletes = recorded.filter(
+      (r) => r.table === "cart_items" && r.calls.some((c) => c.method === "delete")
+    );
+    expect(cartDeletes).toHaveLength(1);
+    expect(cartDeletes[0].calls.filter((c) => c.method === "eq").map((c) => c.args)).toEqual([
+      ["conference_id", "conf-1"],
+      ["organization_id", "org-1"],
+      ["user_id", "staff-1"],
+    ]);
+  });
+
+  it("does not empty the cart when the invoice could not be sent", async () => {
+    // Nothing was billed, so the cart is still the only record of what the
+    // desk was selling.
+    finalizeAndSendInvoiceMock.mockResolvedValue({ success: false, error: "Stripe said no" });
+    const { db, recorded } = makeFakeDb(invoiceQueues(), ORDER_RPC);
+    createAdminClientMock.mockReturnValue(db);
+
+    const result = await createConferenceCheckout(INVOICE_INPUT);
+
+    expect(result.success).toBe(false);
+    expect(
+      recorded.some((r) => r.table === "cart_items" && r.calls.some((c) => c.method === "delete"))
+    ).toBe(false);
+  });
+
   it("surfaces a mint failure instead of reporting the invoice as clean", async () => {
     // An invoice that went out while the seat did not mint is the one state
     // nobody can see from the outside — it must not return success.
@@ -284,5 +321,26 @@ describe("invoicing at the desk — who may, and what it grants", () => {
 
     expect(result.success).toBe(false);
     expect(result).toMatchObject({ error: expect.stringContaining("did not mint") });
+  });
+});
+
+describe("Clear Cart", () => {
+  it("⛔ cancels an abandoned checkout but never an invoiced order", async () => {
+    // An invoiced order is also 'pending' until paid. It is a sale: the bill
+    // is out and the seats are minted. Cancelling it leaves a live invoice for
+    // a cancelled order.
+    const { db, recorded } = makeFakeDb({});
+    createAdminClientMock.mockReturnValue(db);
+
+    const result = await clearCart({ conferenceId: "conf-1", organizationId: "org-1" });
+
+    expect(result.success).toBe(true);
+    const cancel = recorded.find(
+      (r) => r.table === "conference_orders" && r.calls.some((c) => c.method === "update")
+    );
+    expect(cancel).toBeDefined();
+    expect(cancel!.calls.find((c) => c.method === "update")!.args[0]).toEqual({ status: "canceled" });
+    expect(cancel!.calls).toContainEqual({ method: "eq", args: ["status", "pending"] });
+    expect(cancel!.calls).toContainEqual({ method: "is", args: ["invoice_id", null] });
   });
 });

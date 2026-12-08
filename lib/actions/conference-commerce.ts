@@ -1593,13 +1593,20 @@ export async function clearCart(params: {
   // A checkout may already be in flight (pending order created, Stripe never
   // confirmed) — clearing the cart should release that capacity immediately
   // too, not leave it locked until the order's own expiry catches up.
+  //
+  // ⛔ Never an INVOICED order. It is also 'pending' until the invoice is
+  // paid, but it is a sale, not an abandoned checkout: the invoice is out,
+  // the seats are minted and named. Canceling it here leaves a live bill for
+  // a canceled order (2026-12-08: VIU, Kivuto and Milburn all sat one click
+  // from this).
   await adminClient
     .from("conference_orders")
     .update({ status: "canceled" })
     .eq("conference_id", params.conferenceId)
     .eq("organization_id", params.organizationId)
     .eq("user_id", authz.userId)
-    .eq("status", "pending");
+    .eq("status", "pending")
+    .is("invoice_id", null);
 
   return { success: true, data: null };
 }
@@ -2071,6 +2078,27 @@ export async function createConferenceCheckout(
         await voidOpenDuesInvoices(adminClient, input.organizationId, {
           reason: `billed on conference invoice ${invoiceRow.id}`,
         });
+      }
+
+      /**
+       * ⛔ THE CART IS SPENT NOW, not when the invoice is paid. Everything in
+       * it is on the invoice and minted above. Left full, it shows the desk
+       * a cart to check out again (a second invoice for the same seats), and
+       * its Clear Cart used to cancel this order. invoice.paid does not clear
+       * it a second time (fulfilConferenceOrder, source "invoice"): by then
+       * this person may be building another cart for the same org.
+       */
+      const { error: cartClearError } = await adminClient
+        .from("cart_items")
+        .delete()
+        .eq("conference_id", input.conferenceId)
+        .eq("organization_id", input.organizationId)
+        .eq("user_id", authz.userId);
+      if (cartClearError) {
+        // The invoice is out and the seats are minted: report, don't fail.
+        console.error(
+          `Failed to clear cart after invoicing order ${order.id}: ${cartClearError.message}`
+        );
       }
       // ⚠️ finalizeAndSendInvoice writes the hosted URL onto the row rather than
       // returning it — read it back so the desk can show a QR to pay from.

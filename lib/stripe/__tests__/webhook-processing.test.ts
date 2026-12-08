@@ -112,6 +112,7 @@ import {
   recordConferenceWebhookEvent,
 } from "../webhook-processing";
 import { callsFor, makeFakeDb } from "../../test/fake-supabase";
+import { triggerConferencePaymentConfirmation } from "../../comms/conference-triggers";
 
 function checkoutSessionEvent(overrides: {
   metadata?: Record<string, string>;
@@ -703,12 +704,15 @@ describe("processStripeWebhookEvent — invoice.paid passes the buyer through", 
     createAdminClientMock.mockReturnValue(settleDb);
   });
 
-  it("clears the cart, which only happens when userId reaches fulfilConferenceOrder", async () => {
-    // ⛔ Cart clearing AND triggerConferencePaymentConfirmation are both gated
-    // on `conferenceId && orgId && userId`. The card path gets userId from the
+  it("confirms to the buyer, and leaves the cart alone", async () => {
+    // ⛔ triggerConferencePaymentConfirmation is gated on
+    // `conferenceId && orgId && userId`. The card path gets userId from the
     // Stripe session; the invoice path has to read it off the order row. Miss
-    // it and the buyer pays, keeps the booth in their cart, and is never
-    // emailed a confirmation — all silently.
+    // it and the buyer pays and is never emailed a confirmation, silently.
+    //
+    // ⛔ The cart is NOT cleared here. The invoice emptied it when it was
+    // issued, and by the time it is paid the same person may be building a
+    // new cart for this org (2026-12-08).
     const { db, recorded } = makeFakeDb({
       invoices: [
         { data: { id: "inv-9" } },
@@ -723,12 +727,9 @@ describe("processStripeWebhookEvent — invoice.paid passes the buyer through", 
 
     await processStripeWebhookEvent(invoicePaidEvent("in_conf_9", "pi_conf_9"), db as never);
 
-    const cartDelete = recorded.find((r) => r.table === "cart_items");
-    expect(cartDelete).toBeDefined();
-    expect(cartDelete!.calls.filter((c) => c.method === "eq").map((c) => c.args)).toEqual([
-      ["conference_id", "conf-1"],
-      ["organization_id", "org-1"],
-      ["user_id", "user-9"],
-    ]);
+    expect(triggerConferencePaymentConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ conferenceId: "conf-1", organizationId: "org-1", userId: "user-9" })
+    );
+    expect(recorded.find((r) => r.table === "cart_items")).toBeUndefined();
   });
 });
