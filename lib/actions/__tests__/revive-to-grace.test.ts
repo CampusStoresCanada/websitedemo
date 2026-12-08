@@ -293,6 +293,80 @@ describe("reviveMembershipToGrace", () => {
     expect(stripeRetrieveMock).toHaveBeenCalledWith("in_approval");
   });
 
+  it("refuses a member with no Student FTE before un-archiving, moving or billing it", async () => {
+    // VIU, 2026-12-08: revived with a blank FTE and billed the top tier.
+    const db = dbReturning({
+      id: ORG,
+      name: "VIU",
+      type: "Member",
+      fte: null,
+      membership_status: "canceled",
+      membership_expires_at: null,
+      archived_at: "2026-09-14T00:00:00Z",
+    });
+    createAdminClientMock.mockReturnValue(db);
+
+    const result = await reviveMembershipToGrace(ORG, "Rejoining");
+
+    expect(result.success).toBe(false);
+    expect(result.movedToGrace).toBeUndefined();
+    expect(result.error).toMatch(/VIU has no Student FTE on file/);
+    expect(db.orgUpdates).toEqual([]);
+    expect(transitionMembershipStateMock).not.toHaveBeenCalled();
+    expect(createProgramInvoiceMock).not.toHaveBeenCalled();
+  });
+
+  it("revives and bills a member whose Student FTE is on file", async () => {
+    createAdminClientMock.mockReturnValue(
+      dbReturning({
+        id: ORG,
+        name: "VIU",
+        type: "Member",
+        fte: 8258,
+        membership_status: "canceled",
+        membership_expires_at: null,
+      })
+    );
+
+    const result = await reviveMembershipToGrace(ORG, "Rejoining");
+
+    expect(result.success).toBe(true);
+    expect(createProgramInvoiceMock).toHaveBeenCalled();
+  });
+
+  it("lets a member with no FTE through when an open invoice is reused rather than priced", async () => {
+    createAdminClientMock.mockReturnValue(
+      dbReturning(
+        { id: ORG, name: "VIU", type: "Member", fte: null, membership_status: "grace", membership_expires_at: null },
+        { existingInvoice: { id: "inv-open", stripe_invoice_id: "in_open", status: "invoiced" } }
+      )
+    );
+
+    const result = await reviveMembershipToGrace(ORG, "Retry");
+
+    expect(result.success).toBe(true);
+    expect(createProgramInvoiceMock).not.toHaveBeenCalled();
+    expect(stripeRetrieveMock).toHaveBeenCalledWith("in_open");
+  });
+
+  it("does not ask a partner for an FTE: partner dues are a flat rate", async () => {
+    createAdminClientMock.mockReturnValue(
+      dbReturning({
+        id: ORG,
+        name: "Kivuto",
+        type: "Vendor Partner",
+        fte: null,
+        membership_status: "canceled",
+        membership_expires_at: null,
+      })
+    );
+
+    const result = await reviveMembershipToGrace(ORG, "Rejoining");
+
+    expect(result.success).toBe(true);
+    expect(createProgramInvoiceMock).toHaveBeenCalled();
+  });
+
   it("treats an expiry in the past as lapsed", async () => {
     createAdminClientMock.mockReturnValue(
       dbReturning({

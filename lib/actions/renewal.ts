@@ -380,7 +380,7 @@ export async function reviveMembershipToGrace(
 
   const { data: org, error: orgErr } = await db
     .from("organizations")
-    .select("id, name, membership_status, membership_expires_at, archived_at")
+    .select("id, name, type, fte, membership_status, membership_expires_at, archived_at")
     .eq("id", orgId)
     .single();
 
@@ -425,6 +425,27 @@ export async function reviveMembershipToGrace(
       error:
         "This organization still has paid coverage, so it should be restored to active rather than put into grace.",
     };
+  }
+
+  // A member's dues are priced on its Student FTE, and with none the pricing
+  // policy falls back to the highest tier without saying so. VIU (2026-12-08)
+  // was revived with a blank FTE and billed $1,000 instead of $735. Approval
+  // and merge already refuse this (approveApplication, mergeOutcome); this is
+  // the same rule. An invoice already open is reused, not re-priced, so it
+  // passes. Before the un-archive and the move, so a refusal writes nothing.
+  if (org.type === ORG_TYPE.member && org.fte == null) {
+    let openInvoice: OpenDuesInvoice | null;
+    try {
+      openInvoice = await findOpenDuesInvoice(db, orgId);
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : "Could not check open invoices" };
+    }
+    if (!openInvoice) {
+      return {
+        success: false,
+        error: `${org.name} has no Student FTE on file, so it would be billed at the highest tier. Add its FTE on its organization page, then revive.`,
+      };
+    }
   }
 
   // An org on its way back is not archived. Left set, it is billed while hidden
