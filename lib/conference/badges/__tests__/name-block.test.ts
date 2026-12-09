@@ -121,3 +121,29 @@ describe("the last name never prints on the title", () => {
     expect(clearance(PERSON)).toBeGreaterThan(0);
   });
 });
+
+/**
+ * ⛔ "General Manager, College Retail Services" printed as
+ * "General / Manager, College / Retail Services": the fit took the first
+ * split it tried, which leaves one word alone on top, and the width guess
+ * thought "College Retail Services" was too wide for one line. It prints at
+ * about 642px of a 749px slot in Arial Bold. (Shawn Davies, CSC 2027.)
+ */
+describe("a wrapped title splits evenly", () => {
+  it("never leaves one word alone on the first line", () => {
+    const person = { ...PERSON, roleTitle: "General Manager, College Retail Services" };
+    const title = find(blocks(person), "General");
+    expect(title.lines).toEqual(["General Manager,", "College Retail Services"]);
+    expect(title.fontPx).toBeCloseTo((14 * 96) / 72, 1); // full 14pt, not shrunk
+  });
+
+  it("breaks after a comma before it evens out the lines", () => {
+    // "Manager, Customer / Experience" is more even and splits the phrase.
+    const person = { ...PERSON, roleTitle: "Manager, Customer Experience" };
+    expect(find(blocks(person), "Manager").lines).toEqual(["Manager,", "Customer Experience"]);
+  });
+
+  it("keeps a title that fits on one line on one line", () => {
+    expect(find(blocks(PERSON), "Bookstore").lines).toEqual(["Bookstore Manager"]);
+  });
+});
