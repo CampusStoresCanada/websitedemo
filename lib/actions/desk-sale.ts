@@ -27,27 +27,35 @@ import { stripe } from "@/lib/stripe/client";
 type Result<T> = { success: true; data: T } | { success: false; error: string };
 
 /**
- * Every organisation the desk can sell to.
+ * Every organisation the desk can sell to. Staff shopping for a company on the
+ * cart and offers pages pick from this same list.
  *
  * ⛔ Not getOrganizations(): that is the PUBLIC list, and it leaves out a
  * company mid-renewal — which can still buy a badge at the door. Entitlement is
  * not public listing. What each company may actually buy is still decided per
- * company by listConferenceOffers.
+ * company by listConferenceOffers. The staff cart used the public list until
+ * 2026-12-10, so a lapsed partner buying its way back (Cutter & Buck, booth 106
+ * plus the renewal) could not be picked there and had to be invoiced from the desk.
  */
 export async function listDeskSaleOrganizations(
   conferenceId: string
-): Promise<Result<Array<{ id: string; name: string; type: string | null }>>> {
+): Promise<Result<Array<{ id: string; name: string; slug: string; type: string | null }>>> {
   const auth = await requireConferenceDeskAccess(conferenceId);
   if (!auth.ok) return { success: false, error: auth.error };
   const { data, error } = await createAdminClient()
     .from("organizations")
-    .select("id, name, type")
+    .select("id, name, slug, type")
     .is("archived_at", null)
     .order("name");
   if (error) return { success: false, error: error.message };
   return {
     success: true,
-    data: (data ?? []).map((o) => ({ id: o.id as string, name: o.name as string, type: (o.type as string | null) ?? null })),
+    data: (data ?? []).map((o) => ({
+      id: o.id as string,
+      name: o.name as string,
+      slug: o.slug as string,
+      type: (o.type as string | null) ?? null,
+    })),
   };
 }
 

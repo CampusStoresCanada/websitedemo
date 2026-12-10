@@ -11,7 +11,7 @@ import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import AdminOrgSwitcher from "@/components/conference/AdminOrgSwitcher";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readList } from "@/lib/supabase/read";
-import { getOrganizations } from "@/lib/data";
+import { listDeskSaleOrganizations } from "@/lib/actions/desk-sale";
 import OffersClient from "./offers-client";
 import { loginWithNext } from "@/lib/auth/login-redirect";
 
@@ -70,9 +70,10 @@ export default async function ConferenceOffersPage({
     (row) => (row as unknown as { organizations: OrganizationMembership }).organizations
   );
 
-  const allOrgs = canShopForAnyOrg ? await getOrganizations() : [];
+  // ⛔ The desk's list, not the public one: a lapsed partner can still buy.
+  const allOrgs = canShopForAnyOrg ? await listDeskSaleOrganizations(conference.id) : null;
   const orgOptions: OrganizationMembership[] = canShopForAnyOrg
-    ? allOrgs.map((o) => ({ id: o.id, name: o.name, type: o.type }))
+    ? (allOrgs?.success ? allOrgs.data : []).map((o) => ({ id: o.id, name: o.name, type: o.type }))
     : memberships;
 
   if (orgOptions.length === 0) {

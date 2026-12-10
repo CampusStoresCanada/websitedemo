@@ -6,7 +6,8 @@ import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import AdminOrgSwitcher from "@/components/conference/AdminOrgSwitcher";
 import { getConferenceCart } from "@/lib/actions/conference-commerce";
 import { listEntitySeatsForOrg } from "@/lib/actions/conference-entity-commerce";
-import { getContactsForOrganization, getOrganizations } from "@/lib/data";
+import { getContactsForOrganization } from "@/lib/data";
+import { listDeskSaleOrganizations } from "@/lib/actions/desk-sale";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readList } from "@/lib/supabase/read";
 import CartClient from "./cart-client";
@@ -63,9 +64,11 @@ export default async function ConferenceCartPage({
     (row) => (row as unknown as { organizations: OrganizationMembership }).organizations
   );
 
-  const allOrgs = canShopForAnyOrg ? await getOrganizations() : [];
+  // ⛔ The desk's list, not the public one: a lapsed partner buying its way back
+  // (booth + renewal in one invoice) has to be pickable here.
+  const allOrgs = canShopForAnyOrg ? await listDeskSaleOrganizations(conference.id) : null;
   const orgOptions: OrganizationMembership[] = canShopForAnyOrg
-    ? allOrgs.map((o) => ({ id: o.id, name: o.name, slug: o.slug }))
+    ? (allOrgs?.success ? allOrgs.data : []).map((o) => ({ id: o.id, name: o.name, slug: o.slug }))
     : memberships;
 
   if (orgOptions.length === 0) {
