@@ -2,36 +2,48 @@
 
 import { requireAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { formatMegabytes, orgImageExtension } from "@/lib/org-images";
 
 const BUCKET = "comms-content";
-const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
-const ALLOWED = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const MAX_BYTES = 5 * 1024 * 1024;
+const ALLOWED = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
+type CommsImageMimeType = (typeof ALLOWED)[number];
 
-/** Images embedded in comms emails — publicly hosted, since Resend/recipients' mail clients fetch them directly, not through the app. */
-export async function uploadCommsImage(
-  formData: FormData,
-): Promise<{ url: string } | { error: string }> {
+const isAllowed = (contentType: string): contentType is CommsImageMimeType =>
+  (ALLOWED as readonly string[]).includes(contentType);
+
+/**
+ * Authorize an image for a comms email and hand back a single-use URL the
+ * browser uploads to directly, with the public URL it will have once it lands.
+ * Images are publicly hosted because mail clients fetch them straight from
+ * storage, not through the app.
+ *
+ * ⛔ The bytes must not travel through a Server Action. This used to take the
+ * file as FormData, which put it in the action's request body, and Vercel caps
+ * that at about 4.5 MB: an image between there and the 5 MB this allows failed,
+ * and the editor's Upload button stayed on "Uploading…". Same fault and fix as
+ * organization images (upload-organization-image.ts, 2026-12-10).
+ */
+export async function createCommsImageUpload(params: {
+  contentType: string;
+  /** Declared by the browser, used only for the friendly error. */
+  fileSize: number;
+}): Promise<{ path: string; token: string; url: string } | { error: string }> {
   const auth = await requireAdmin();
   if (!auth.ok) return { error: "Not authorized" };
 
-  const file = formData.get("file");
-  if (!(file instanceof File)) return { error: "No file provided" };
-  if (!ALLOWED.includes(file.type)) return { error: "Only JPEG, PNG, WebP, and GIF are allowed" };
-  if (file.size > MAX_BYTES) return { error: "File must be under 5 MB" };
-
-  const ext = file.name.split(".").pop() ?? "jpg";
-  const path = `${auth.ctx.userId}/${Date.now()}.${ext}`;
-
-  const db = createAdminClient();
-  const { error } = await db.storage
-    .from(BUCKET)
-    .upload(path, file, { contentType: file.type, upsert: false });
-
-  if (error) {
-    console.error("[upload-comms-image]", error);
-    return { error: "Upload failed" };
+  if (!isAllowed(params.contentType)) return { error: "Images can be JPEG, PNG, WebP or GIF." };
+  if (params.fileSize > MAX_BYTES) {
+    return { error: `That image is ${formatMegabytes(params.fileSize)}. The limit is ${formatMegabytes(MAX_BYTES)}.` };
   }
 
-  const { data } = db.storage.from(BUCKET).getPublicUrl(path);
-  return { url: data.publicUrl };
+  const path = `${auth.ctx.userId}/${Date.now()}.${orgImageExtension(params.contentType)}`;
+  const db = createAdminClient();
+  const { data, error } = await db.storage.from(BUCKET).createSignedUploadUrl(path);
+  if (error || !data) {
+    console.error("[upload-comms-image] signed url failed", error);
+    return { error: "Could not start the upload." };
+  }
+  const { data: publicUrl } = db.storage.from(BUCKET).getPublicUrl(data.path);
+  return { path: data.path, token: data.token, url: publicUrl.publicUrl };
 }

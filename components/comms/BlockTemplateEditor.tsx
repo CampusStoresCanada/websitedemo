@@ -28,7 +28,8 @@ import {
   Palette,
 } from "lucide-react";
 import { renderBlocksToHtml } from "@/lib/comms/blocks/render";
-import { uploadCommsImage } from "@/lib/actions/upload-comms-image";
+import { createCommsImageUpload } from "@/lib/actions/upload-comms-image";
+import { createClient } from "@/lib/supabase/client";
 import {
   createDefaultBlock,
   createDefaultSimpleBlock,
@@ -74,15 +75,27 @@ function ImageUploadButton({ onUploaded }: { onUploaded: (url: string) => void }
 
   async function handleFile(file: File) {
     setUploading(true);
-    const fd = new FormData();
-    fd.append("file", file);
-    const result = await uploadCommsImage(fd);
-    setUploading(false);
-    if ("error" in result) {
-      alert(result.error);
-      return;
+    try {
+      // Straight to storage, never through a Server Action: their request
+      // body is capped, which stopped images past about 4.5 MB.
+      const authorized = await createCommsImageUpload({ contentType: file.type, fileSize: file.size });
+      if ("error" in authorized) {
+        alert(authorized.error);
+        return;
+      }
+      const { error } = await createClient()
+        .storage.from("comms-content")
+        .uploadToSignedUrl(authorized.path, authorized.token, file, { contentType: file.type });
+      if (error) {
+        alert(error.message || "The upload did not go through. Please try again.");
+        return;
+      }
+      onUploaded(authorized.url);
+    } catch {
+      alert("The upload did not go through. Please try again.");
+    } finally {
+      setUploading(false);
     }
-    onUploaded(result.url);
   }
 
   return (
