@@ -39,7 +39,7 @@ vi.mock("@/lib/ops/audit", () => ({ logAuditEventSafe: async (a: Row) => { audit
 import { isSoldOut, loadWaitingToOpen, runScheduledSalesOpen } from "../sales-open";
 
 const CONF = "conf";
-const booth = (id: string, on = true) => ({ id, name: id, conference_id: CONF, is_for_sale: on, sales_window: on ? "vendor" : null });
+const booth = (id: string, on = true) => ({ id, name: id, kind: "booth", conference_id: CONF, is_for_sale: on, sales_window: on ? "vendor" : null });
 const ref = (from_entity_id: string, role: string, to_entity_id: string) =>
   ({ id: `${from_entity_id}-${role}`, conference_id: CONF, from_entity_id, role, to_entity_id });
 const sell = (...ids: string[]) => ids.forEach((id) => tables.entity_balances.push({ entity_id: id }));
@@ -126,9 +126,40 @@ describe("opens after a sell-out", () => {
     expect([...(await loadWaitingToOpen(CONF))]).toEqual(["E01"]);
   });
 
-  it("leaves a booth held by hand alone", async () => {
+  it("keeps a booth held by hand off the public pages, and never opens it", async () => {
     tables.conference_entities.push(booth("109", false));
-    expect((await loadWaitingToOpen(CONF)).has("109")).toBe(false);
+    expect((await loadWaitingToOpen(CONF)).has("109")).toBe(true);
+    sell("600", "104", "110");
+    await runScheduledSalesOpen();
+    expect(onSale("109")).toBe(false);
+  });
+
+  it("keeps a booth offered by name off the map until someone buys it", async () => {
+    tables.conference_entities.push(booth("E03", false), booth("E04", false));
+    expect((await loadWaitingToOpen(CONF)).has("E03")).toBe(true);
+    sell("E03");
+    const waiting = await loadWaitingToOpen(CONF);
+    expect([waiting.has("E03"), waiting.has("E04")]).toEqual([false, true]);
+  });
+
+  it("does not hide a sold booth that is off sale", async () => {
+    tables.conference_entities.push(booth("402", false));
+    sell("402");
+    expect((await loadWaitingToOpen(CONF)).has("402")).toBe(false);
+  });
+
+  it("leaves off-sale rooms and sessions alone: only booths are held", async () => {
+    tables.conference_entities.push({ ...booth("Desk", false), kind: "registration" });
+    expect((await loadWaitingToOpen(CONF)).has("Desk")).toBe(false);
+  });
+
+  it("shows held booths rather than guess when it cannot tell what is sold", async () => {
+    tables.conference_entities.push(booth("402", false));
+    sell("402");
+    failing.add("entity_balances");
+    const waiting = await loadWaitingToOpen(CONF);
+    expect(waiting.has("402")).toBe(false);
+    expect([...waiting].sort()).toEqual(["E01", "E02"]);
   });
 
   it("needs the type itself sold, not only its instances", () => {

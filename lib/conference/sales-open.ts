@@ -29,30 +29,51 @@ export function isSoldOut(typeId: string, refs: SelloutRef[], takenIds: Set<stri
 }
 
 /**
- * The things in a conference still waiting on a sell-out, for public pages to
- * leave out. Anything already on sale or already taken (sold privately while
- * the rest wait) is not waiting and shows as usual.
+ * The things in a conference not open yet, for public pages to leave out:
+ * anything waiting on a sell-out, and any booth that is neither on sale nor
+ * taken. Anything on sale or taken (sold privately while the rest wait) shows
+ * as usual.
+ *
+ * ⛔ A booth off sale and untaken is held back on purpose: kept by hand, or
+ * offered by name to a few companies before everyone else. Drawing it gave the
+ * whole site a room nobody could buy into. The Erin Mills booths, offered to
+ * three waitlisted partners on 2026-12-10, put a fourth room tab on every map.
  */
 export async function loadWaitingToOpen(conferenceId: string): Promise<Set<string>> {
   const db = createAdminClient();
-  const { data: refs, error } = await db
-    .from("conference_entity_refs")
-    .select("from_entity_id")
-    .eq("conference_id", conferenceId)
-    .eq("role", OPENS_AFTER_ROLE);
+  const [{ data: refs, error }, { data: offSale, error: offSaleError }] = await Promise.all([
+    db
+      .from("conference_entity_refs")
+      .select("from_entity_id")
+      .eq("conference_id", conferenceId)
+      .eq("role", OPENS_AFTER_ROLE),
+    db
+      .from("conference_entities")
+      .select("id")
+      .eq("conference_id", conferenceId)
+      .eq("kind", "booth")
+      .eq("is_for_sale", false),
+  ]);
   if (error) {
     console.error("[conference-sales-open] waiting read failed:", error.message);
     return new Set();
   }
-  const ids = [...new Set((refs ?? []).map((r) => r.from_entity_id))];
+  if (offSaleError) console.error("[conference-sales-open] held booth read failed:", offSaleError.message);
+  const opensAfter = new Set((refs ?? []).map((r) => r.from_entity_id));
+  const ids = [...new Set([...opensAfter, ...(offSale ?? []).map((e) => e.id)])];
   if (ids.length === 0) return new Set();
 
   const [onSale, taken] = await Promise.all([
     db.from("conference_entities").select("id").in("id", ids).eq("is_for_sale", true),
     loadTaken(ids),
   ]);
+  if (taken.error) console.error("[conference-sales-open] taken read failed:", taken.error);
   const onSaleIds = new Set((onSale.data ?? []).map((e) => e.id));
-  return new Set(ids.filter((id) => !onSaleIds.has(id) && !taken.ids.has(id)));
+  // Without knowing what is sold, hide only what waits on a sell-out: a held
+  // booth guessed wrong would take a paying exhibitor off the map.
+  return new Set(ids.filter((id) =>
+    !onSaleIds.has(id) && !taken.ids.has(id) && (opensAfter.has(id) || !taken.error)
+  ));
 }
 
 export type WaitingReason = { label: string; left: number; leftNames: string[] };
@@ -70,6 +91,8 @@ export async function loadWaitingReasons(conferenceId: string): Promise<Map<stri
     .in("role", [OPENS_AFTER_ROLE, "instance_of"]);
   for (const id of waiting) {
     const types = (refs ?? []).filter((r) => r.role === OPENS_AFTER_ROLE && r.from_entity_id === id).map((r) => r.to_entity_id);
+    // Held by hand or by name: not waiting on anything the admin can count down.
+    if (types.length === 0) continue;
     const members = [...new Set([
       ...types,
       ...(refs ?? []).filter((r) => r.role === "instance_of" && types.includes(r.to_entity_id)).map((r) => r.from_entity_id),
