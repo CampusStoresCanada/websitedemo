@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { confirmLogos } from "@/lib/actions/benchmarking-profile";
-import { uploadOrganizationImage } from "@/lib/actions/upload-organization-image";
+import { uploadOrganizationImageFile } from "@/lib/org-images-upload";
 
 /**
  * Confirm — or replace — the two logos the website uses.
@@ -20,13 +20,13 @@ import { uploadOrganizationImage } from "@/lib/actions/upload-organization-image
  */
 
 /**
- * A real ceiling, checked before the file goes anywhere.
+ * Our ceiling for a logo, checked before the file goes anywhere. A logo has no
+ * business being bigger, and a bigger one is usually a photo of a logo.
  *
- * The upload path encodes the file as base64 inside a Server Action request,
- * and the body cap lands the true limit near 4MB — under which a larger file is
- * rejected before our code runs, so nothing is logged and the reader sees a
- * generic failure. Stating 4MB and checking it here turns that into a sentence
- * they can act on. A logo has no business being bigger.
+ * It began as the transport's limit: uploads used to go as base64 inside a
+ * Server Action, whose body cap failed anything near 4.5MB with no message.
+ * They now go straight to storage (uploadOrganizationImageFile), where the
+ * bucket allows 10MB, so this number is a choice and no longer a workaround.
  */
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -78,15 +78,6 @@ function measure(file: File): Promise<{ w: number; h: number } | null> {
       resolve(null);
     };
     img.src = url;
-  });
-}
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read that file."));
-    reader.readAsDataURL(file);
   });
 }
 
@@ -153,22 +144,15 @@ export default function LogoConfirm({
 
     setBusy(slot.key);
     try {
-      const fileData = await readAsDataUrl(file);
-      const res = await uploadOrganizationImage({
-        organizationId,
-        imageType: slot.key,
-        fileData,
-        fileName: file.name,
-        contentType: file.type,
-      });
-      if (!res.success || !res.url) {
-        setError(res.error ?? `${slot.label}: the upload did not go through.`);
+      const res = await uploadOrganizationImageFile({ organizationId, imageType: slot.key, file });
+      if (!res.success) {
+        setError(`${slot.label}: ${res.error}`);
         return;
       }
-      setUrls((u) => ({ ...u, [slot.key]: res.url! }));
+      setUrls((u) => ({ ...u, [slot.key]: res.url }));
       setConfirmed(false);
     } catch {
-      setError(`${slot.label}: could not read that file.`);
+      setError(`${slot.label}: the upload did not go through. Please try again.`);
     } finally {
       setBusy(null);
     }

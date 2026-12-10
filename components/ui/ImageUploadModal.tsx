@@ -1,13 +1,20 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { uploadOrganizationImage } from "@/lib/actions/upload-organization-image";
+import { uploadOrganizationImageFile } from "@/lib/org-images-upload";
+import {
+  ORG_IMAGE_COLUMN,
+  ORG_IMAGE_MAX_BYTES,
+  formatMegabytes,
+  isOrgImageMimeType,
+  type OrgImageType,
+} from "@/lib/org-images";
 
 // ---------------------------------------------------------------------------
 // Slot configuration
 // ---------------------------------------------------------------------------
 
-export type OrgImageType = "hero_image" | "logo" | "logo_horizontal" | "product_overlay";
+export type { OrgImageType };
 
 interface SlotConfig {
   label: string;
@@ -61,15 +68,6 @@ const SLOT: Record<OrgImageType, SlotConfig> = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
 
 async function cropToBlob(
   img: HTMLImageElement,
@@ -517,13 +515,12 @@ export default function ImageUploadModal({
   }, []);
 
   const loadFile = (file: File) => {
-    const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml"];
-    if (!allowed.includes(file.type)) {
+    if (!isOrgImageMimeType(file.type)) {
       setError("Please select a valid image file (JPEG, PNG, WebP, GIF, or SVG)");
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setError("File size must be less than 10MB");
+    if (file.size > ORG_IMAGE_MAX_BYTES) {
+      setError(`That image is ${formatMegabytes(file.size)}. The limit is ${formatMegabytes(ORG_IMAGE_MAX_BYTES)}.`);
       return;
     }
     setError(null);
@@ -576,14 +573,9 @@ export default function ImageUploadModal({
         finalBlob = await cropToBlob(img, liveCrop, liveDisplayW, liveDisplayH, sourceType);
       }
 
-      const dataUrl = await blobToDataUrl(finalBlob);
-      const result = await uploadOrganizationImage({
-        organizationId: orgId,
-        imageType,
-        fileData: dataUrl,
-        fileName: sourceName,
-        contentType: finalBlob.type,
-      });
+      // Straight to storage, never through a Server Action: their request
+      // body is capped, which is what stopped photos past ~4.5 MB.
+      const result = await uploadOrganizationImageFile({ organizationId: orgId, imageType, file: finalBlob });
 
       if (result.success) {
         setStep("done");
@@ -592,14 +584,8 @@ export default function ImageUploadModal({
         // uploads must too, or steps like "Add your store's logo" never
         // register as complete and the prompt won't dismiss.
         if (typeof window !== "undefined") {
-          const columnByImageType: Record<OrgImageType, string> = {
-            hero_image: "hero_image_url",
-            logo: "logo_url",
-            logo_horizontal: "logo_horizontal_url",
-            product_overlay: "product_overlay_url",
-          };
           window.dispatchEvent(new CustomEvent("csc:field-updated", {
-            detail: { table: "organizations", column: columnByImageType[imageType], entityId: orgId },
+            detail: { table: "organizations", column: ORG_IMAGE_COLUMN[imageType], entityId: orgId },
           }));
         }
         setTimeout(onSuccess, 900);
@@ -702,7 +688,7 @@ export default function ImageUploadModal({
                   <p className="text-sm font-medium text-gray-700">
                     {isDraggingOver ? "Drop to upload" : "Drag & drop or click to browse"}
                   </p>
-                  <p className="text-xs text-gray-400 mt-1">JPEG, PNG, WebP, GIF, SVG — max 10 MB</p>
+                  <p className="text-xs text-gray-400 mt-1">JPEG, PNG, WebP, GIF, SVG, up to {formatMegabytes(ORG_IMAGE_MAX_BYTES)}</p>
                 </div>
               </div>
 
