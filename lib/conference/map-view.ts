@@ -113,6 +113,84 @@ export function boundsOf(
   return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
 }
 
+type Placed = { x: number; y: number; w: number; h: number; rotation?: number | null };
+
+/**
+ * The walk between two meetings, as a straight line from booth to booth.
+ *
+ * Edge to edge, not centre to centre: a line ending at the centre puts the
+ * arrowhead on top of the number it is pointing at. Null when there is no gap
+ * to draw, two booths side by side, where the two highlights already say it.
+ *
+ * A rotated booth is measured by the box around it, which is exact for the
+ * quarter turns a floor plan uses.
+ */
+export function walkBetween(
+  from: Placed,
+  to: Placed
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  const fx = from.x + from.w / 2, fy = from.y + from.h / 2;
+  const tx = to.x + to.w / 2, ty = to.y + to.h / 2;
+  const dx = tx - fx, dy = ty - fy;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+  const leave = centreToEdge(from, dx / len, dy / len);
+  const arrive = centreToEdge(to, dx / len, dy / len);
+  if (leave + arrive >= len) return null;
+  return {
+    x1: fx + (dx / len) * leave,
+    y1: fy + (dy / len) * leave,
+    x2: tx - (dx / len) * arrive,
+    y2: ty - (dy / len) * arrive,
+  };
+}
+
+/** How far from a booth's centre its edge is, heading along (ux, uy). */
+function centreToEdge(r: Placed, ux: number, uy: number): number {
+  const a = ((r.rotation ?? 0) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const halfW = (c * r.w + s * r.h) / 2;
+  const halfH = (s * r.w + c * r.h) / 2;
+  return Math.min(
+    ux === 0 ? Infinity : halfW / Math.abs(ux),
+    uy === 0 ? Infinity : halfH / Math.abs(uy)
+  );
+}
+
+/**
+ * For each meeting, the booth of the meeting before it that day: where the
+ * walk to it starts.
+ *
+ * Only meetings count. Lunch between two blocks is not where someone walks
+ * from; their last meeting is. Absent for the first meeting of a day, and when
+ * the meeting before was in the same booth, as every meeting is for the
+ * exhibitor hosting them: there is no walk to draw.
+ *
+ * Expects the agenda's own order, by day and then by time.
+ */
+export function previousMeetingBooths(
+  items: Array<{
+    id: string;
+    dayKeyLocal: string;
+    meetingAssignment?: { suiteNumber: number | null } | null;
+  }>
+): Map<string, number> {
+  const out = new Map<string, number>();
+  let day: string | null = null;
+  let last: number | null = null;
+  for (const item of items) {
+    if (item.dayKeyLocal !== day) {
+      day = item.dayKeyLocal;
+      last = null;
+    }
+    const booth = item.meetingAssignment?.suiteNumber ?? null;
+    if (booth === null) continue;
+    if (last !== null && last !== booth) out.set(item.id, last);
+    last = booth;
+  }
+  return out;
+}
+
 /** True when the view is showing the whole floor — i.e. Reset would do nothing. */
 export function isFitted(view: ViewBox, worldW: number): boolean {
   return view.w >= worldW - 0.5;

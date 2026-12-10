@@ -7,7 +7,7 @@ import type { MappedThing } from "@/lib/conference/member-map";
 import { leaveFrameProps, withEmbed } from "@/lib/admin/nav";
 import { explainMatch, type MatchReason } from "@/lib/explore/intent-search";
 import {
-  boundsOf, fitView, frameRect, isDrag, isFitted, panBy, zoomAt, type ViewBox,
+  boundsOf, fitView, frameRect, isDrag, isFitted, panBy, walkBetween, zoomAt, type ViewBox,
 } from "@/lib/conference/map-view";
 
 /**
@@ -55,6 +55,7 @@ export default function MemberMap({
   surfaces,
   things,
   initialQuery = "",
+  meeting,
   listView = null,
   directoryHref,
   embedded = false,
@@ -63,6 +64,15 @@ export default function MemberMap({
   things: MappedThing[];
   /** From the directory's "Find on map" — arrive already searching. */
   initialQuery?: string;
+  /**
+   * From a schedule's "Show on map": the booth a meeting is in, and the booth
+   * of the meeting before it, so the map draws the walk between them.
+   *
+   * Named outright, never searched for. A search for "100" also finds Agency
+   * 1008 by its name, and lights booth 1 beside booth 100; a meeting is in
+   * one booth and the map should say which without being asked twice.
+   */
+  meeting?: { at: string; from?: string };
   listView?: ListView | null;
   /** The exhibitor list, for "See in list" on a selected company. */
   directoryHref: string;
@@ -75,6 +85,10 @@ export default function MemberMap({
   // The surface holding the incoming match, so a hand-off does not land on
   // floor 1 while the company is on floor 2.
   const initialSurface = (() => {
+    const at = meeting
+      ? things.find((t) => t.label.toLowerCase() === meeting.at.trim().toLowerCase())
+      : null;
+    if (at) return at.surfaceId;
     const q = initialQuery.trim().toLowerCase();
     if (!q) {
       // Arriving with the list's view: open on the floor where it starts.
@@ -117,9 +131,15 @@ export default function MemberMap({
     urlTimer.current = setTimeout(() => {
       const url = new URL(window.location.href);
       const q = query.trim();
-      // Other params are preserved — this owns `find` and nothing else.
+      // Other params are preserved. This owns `find`, and a meeting's `at` and
+      // `from`: left alone while the meeting is what is shown, dropped the
+      // moment the reader searches for anything else, so a reload never draws
+      // a stale walk.
+      if (meeting && q.toLowerCase() === meeting.at.trim().toLowerCase()) return;
       if (q) url.searchParams.set("find", q);
       else url.searchParams.delete("find");
+      url.searchParams.delete("at");
+      url.searchParams.delete("from");
       if (url.toString() !== window.location.href) {
         window.history.replaceState(window.history.state, "", url.toString());
       }
@@ -135,6 +155,29 @@ export default function MemberMap({
   );
 
   const q = query.trim().toLowerCase();
+
+  /**
+   * The meeting the schedule sent them to, and the walk from the one before,
+   * shown until the reader searches for something else. Both ends by booth
+   * NUMBER: a meeting is in one booth even when the company holds two.
+   */
+  const pinned = useMemo(() => {
+    if (!meeting) return null;
+    const byLabel = (label: string) =>
+      things.find((t) => t.label.toLowerCase() === label.trim().toLowerCase()) ?? null;
+    const at = byLabel(meeting.at);
+    if (!at) return null;
+    const from = meeting.from ? byLabel(meeting.from) : null;
+    return { at, from: from && from.entityId !== at.entityId ? from : null };
+  }, [things, meeting]);
+  const pinnedShown = pinned !== null && q === pinned.at.label.toLowerCase();
+  // Memoised: the framing effect below depends on it, and a fresh object each
+  // render would re-frame the map on every render.
+  const walk = useMemo(
+    () => (pinnedShown && pinned?.from ? { to: pinned.at, from: pinned.from } : null),
+    [pinnedShown, pinned]
+  );
+  const walkShown = walk !== null;
   const listOrgIds = useMemo(
     () => new Set(listActive && listView ? listView.orgIds : []),
     [listActive, listView]
@@ -150,6 +193,7 @@ export default function MemberMap({
   // partners page all ask the same question of the same rules.
   const matched = useMemo(() => {
     const q = query.trim();
+    if (pinnedShown) return [{ ...pinned.at, reason: "booth" as MatchReason }];
     if (!q) {
       if (!usingList) return [] as Array<MappedThing & { reason: MatchReason }>;
       // The list already decided who is in the view; nothing to explain.
@@ -173,7 +217,7 @@ export default function MemberMap({
       if (reason) out.push({ ...t, reason });
     }
     return out;
-  }, [things, query, usingList, listOrgIds]);
+  }, [things, query, usingList, listOrgIds, pinnedShown, pinned]);
   const matches = useMemo(() => new Set(matched.map((t) => t.entityId)), [matched]);
 
   // A hit on another floor is the most useful thing to say when the map looks
@@ -219,10 +263,14 @@ export default function MemberMap({
   const selectedIds = useMemo(() => {
     if (!selected) return new Set<string>();
     if (!selected.orgName) return new Set([selected.entityId]);
+    // A meeting is in ONE booth, not every booth the company holds. Ookami
+    // (200 and 202) and Canadian Custom Apparel (108 and 110) meet any one
+    // buyer in one of them; lighting both left the buyer guessing which.
+    if (pinnedShown && selected.entityId === pinned.at.entityId) return new Set([selected.entityId]);
     return new Set(
       onThisSurface.filter((t) => t.orgName === selected.orgName).map((t) => t.entityId)
     );
-  }, [selected, onThisSurface]);
+  }, [selected, onThisSurface, pinnedShown, pinned]);
 
   const selectedBooths = useMemo(
     () =>
@@ -403,12 +451,17 @@ export default function MemberMap({
    */
   useEffect(() => {
     if (!selected) return;
+    // Arriving on a walk, frame where it starts too: the reader is standing
+    // there, so it is the part of the floor they can match to the room.
+    const walkStart =
+      walkShown && walk && selected.entityId === walk.to.entityId ? walk.from.entityId : null;
     const rects = onThisSurface
-      .filter((t) => selectedIds.has(t.entityId))
+      .filter((t) => selectedIds.has(t.entityId) || t.entityId === walkStart)
       .map((t) => ({ x: t.x * VIEW_W, y: t.y * VIEW_H, w: t.w * VIEW_W, h: t.h * VIEW_H }));
     const bounds = boundsOf(rects);
-    if (bounds) setView(frameRect(bounds, VIEW_W, VIEW_H));
-  }, [selected, selectedIds, onThisSurface]);
+    // Two booths need less padding than one to keep both on a phone screen.
+    if (bounds) setView(frameRect(bounds, VIEW_W, VIEW_H, walkStart ? 2 : undefined));
+  }, [selected, selectedIds, onThisSurface, walkShown, walk]);
 
   if (!surface) {
     return <p className="text-sm text-gray-500">No floor plan has been published yet.</p>;
@@ -602,7 +655,8 @@ export default function MemberMap({
             // numbers show through underneath ours — which is why the map went
             // back to numbers-on-numbers the moment anyone searched. Every fill
             // here stays opaque; quiet booths just go grey.
-            const muted = looking && !isMatch;
+            const isWalkStart = walkShown && walk?.from.entityId === t.entityId;
+            const muted = looking && !isMatch && !isWalkStart;
             const isSelected = selectedIds.has(t.entityId);
             // Held booths carry the brand navy, matches the accent red, free
             // booths stay white. `onDark` keeps the label legible on whichever
@@ -612,16 +666,20 @@ export default function MemberMap({
             // selected were both #EE2A2E, distinguished only by a stroke width
             // that vanishes at this scale — so selection now changes HUE, and
             // keeps a red ring to stay visibly part of the result set.
+            // Where the walk starts is outlined, not filled: it is where you
+            // were, and the solid booth is where you are going.
             const fill = isSelected
               ? "#1A1A1A"
-              : muted
+              : isWalkStart
+                ? "#FFFFFF"
+                : muted
                 ? "#EDEEF0"
                 : isMatch
                   ? "#EE2A2E"
                   : t.orgName
                     ? "#163D6D"
                     : "#FFFFFF";
-            const onDark = isSelected || (!muted && (isMatch || !!t.orgName));
+            const onDark = isSelected || (!muted && !isWalkStart && (isMatch || !!t.orgName));
             return (
               <g
                 key={t.entityId}
@@ -643,15 +701,16 @@ export default function MemberMap({
                   x={x} y={y} width={w} height={h} rx={2}
                   fill={fill}
                   stroke={
-                    isSelected ? "#EE2A2E" : muted ? "#D5D7DB" : isMatch ? "#B81E22" : "#163D6D"
+                    isSelected ? "#EE2A2E" : isWalkStart ? "#1A1A1A" : muted ? "#D5D7DB" : isMatch ? "#B81E22" : "#163D6D"
                   }
-                  strokeWidth={isSelected ? 4 : isMatch ? 2 : 1}
+                  strokeWidth={isSelected ? 4 : isWalkStart ? 3 : isMatch ? 2 : 1}
+                  strokeDasharray={isWalkStart ? "4 3" : undefined}
                 />
                 <text
                   x={x + w / 2} y={y + h / 2}
                   textAnchor="middle" dominantBaseline="central"
                   fontSize={Math.max(9, Math.min(w, h) * 0.44)}
-                  fill={onDark ? "#ffffff" : muted ? "#9AA0A8" : "#163D6D"}
+                  fill={onDark ? "#ffffff" : isWalkStart ? "#1A1A1A" : muted ? "#9AA0A8" : "#163D6D"}
                   fontWeight={700}
                   fontFamily="var(--font-primary)"
                   pointerEvents="none"
@@ -661,6 +720,45 @@ export default function MemberMap({
               </g>
             );
           })}
+
+          {(() => {
+            /**
+             * The walk itself: a straight line from the meeting before to
+             * this one, drawn over the booths so no booth in between breaks
+             * it. A cased stroke that stays the same width at any zoom, and an
+             * arrowhead sized to the view, so it reads the same on a phone
+             * zoomed in as on the whole floor.
+             */
+            if (!walkShown || !walk || walk.from.surfaceId !== surface.id || walk.to.surfaceId !== surface.id) {
+              return null;
+            }
+            const rectOf = (t: MappedThing) => ({
+              x: t.x * VIEW_W, y: t.y * VIEW_H, w: t.w * VIEW_W, h: t.h * VIEW_H, rotation: t.rotation,
+            });
+            const line = walkBetween(rectOf(walk.from), rectOf(walk.to));
+            if (!line) return null;
+            const angle = Math.atan2(line.y2 - line.y1, line.x2 - line.x1);
+            const size = view.w * 0.035;
+            const head = [
+              [line.x2, line.y2],
+              [line.x2 - size * Math.cos(angle - 0.45), line.y2 - size * Math.sin(angle - 0.45)],
+              [line.x2 - size * Math.cos(angle + 0.45), line.y2 - size * Math.sin(angle + 0.45)],
+            ].map((p) => p.join(",")).join(" ");
+            // Stop the stroke inside the arrowhead, so its square end never
+            // pokes out past the point.
+            const back = Math.min(size * 0.6, Math.hypot(line.x2 - line.x1, line.y2 - line.y1));
+            const ex = line.x2 - back * Math.cos(angle), ey = line.y2 - back * Math.sin(angle);
+            return (
+              <g pointerEvents="none" aria-hidden="true">
+                <line x1={line.x1} y1={line.y1} x2={ex} y2={ey}
+                      stroke="#ffffff" strokeWidth={8} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                <line x1={line.x1} y1={line.y1} x2={ex} y2={ey}
+                      stroke="#EE2A2E" strokeWidth={4} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                <polygon points={head} fill="#EE2A2E" stroke="#ffffff" strokeWidth={1.5}
+                         strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              </g>
+            );
+          })()}
         </svg>
         {wheelHint && (
           <p
@@ -688,6 +786,19 @@ export default function MemberMap({
                   : selected.kind}
                 {" · "}{surface.name}
               </p>
+              {walkShown && walk && selected.entityId === walk.to.entityId && (() => {
+                const from = walk.from;
+                const where = `${from.kind.charAt(0).toUpperCase()}${from.kind.slice(1)} ${from.label}`;
+                const who = from.orgName ? ` (${from.orgName})` : "";
+                const room = surfaces.find((s) => s.id === from.surfaceId)?.name;
+                return (
+                  <p className="mt-1 text-sm text-gray-700">
+                    {from.surfaceId === surface.id
+                      ? `The line starts at ${where}${who}, your meeting before this one.`
+                      : `Your meeting before this one is at ${where}${who}${room ? `, in ${room}` : ""}.`}
+                  </p>
+                );
+              })()}
             </div>
             <button
               type="button"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  boundsOf, clampView, fitView, frameRect, isDrag, isFitted, MAX_ZOOM, panBy, zoomAt,
+  boundsOf, clampView, fitView, frameRect, isDrag, isFitted, MAX_ZOOM, panBy, previousMeetingBooths, walkBetween, zoomAt,
 } from "../map-view";
 
 const W = 1000, H = 700;
@@ -109,5 +109,54 @@ describe("a tap versus a drag", () => {
 
   it("is a drag once the finger has really slid", () => {
     expect(isDrag({ x: 100, y: 100 }, { x: 110, y: 100 })).toBe(true);
+  });
+});
+
+describe("the walk between two meetings", () => {
+  const box = (x: number, y: number, rotation = 0) => ({ x, y, w: 20, h: 10, rotation });
+
+  it("runs from the edge of one booth to the edge of the next, never into either", () => {
+    // Centres 100 apart on a row; each booth is 10 wide either side of centre.
+    expect(walkBetween(box(0, 0), box(100, 0))).toEqual({ x1: 20, y1: 5, x2: 100, y2: 5 });
+    // Across an aisle: leaves through the bottom edge, arrives through the top.
+    expect(walkBetween(box(0, 0), box(0, 60))).toEqual({ x1: 10, y1: 10, x2: 10, y2: 60 });
+  });
+
+  it("measures a booth turned a quarter turn by its new shape", () => {
+    // 20x10 turned 90° stands 10 wide and 20 tall, so it is left 5 from centre.
+    const w = walkBetween(box(0, 0, 90), box(100, 0));
+    expect(w?.x1).toBeCloseTo(15);
+  });
+
+  it("draws nothing between booths that touch, or a booth and itself", () => {
+    expect(walkBetween(box(0, 0), box(20, 0))).toBeNull();
+    expect(walkBetween(box(0, 0), box(0, 0))).toBeNull();
+  });
+});
+
+describe("where each meeting's walk starts", () => {
+  const meeting = (id: string, booth: number | null, day = "2027-02-02") => ({
+    id, dayKeyLocal: day, meetingAssignment: { suiteNumber: booth },
+  });
+  const lunch = (id: string, day = "2027-02-02") => ({ id, dayKeyLocal: day, meetingAssignment: null });
+
+  it("starts each walk at the meeting before, and the day's first meeting nowhere", () => {
+    const from = previousMeetingBooths([meeting("a", 108), meeting("b", 202), meeting("c", 305)]);
+    expect([...from]).toEqual([["b", 108], ["c", 202]]);
+  });
+
+  it("walks from the last meeting, not from lunch", () => {
+    const from = previousMeetingBooths([meeting("a", 108), lunch("l"), meeting("b", 202)]);
+    expect(from.get("b")).toBe(108);
+    expect(from.has("l")).toBe(false);
+  });
+
+  it("starts fresh each day", () => {
+    const from = previousMeetingBooths([meeting("a", 108), meeting("b", 202, "2027-02-03")]);
+    expect(from.has("b")).toBe(false);
+  });
+
+  it("draws no walk for the exhibitor, whose meetings are all in their own booth", () => {
+    expect(previousMeetingBooths([meeting("a", 200), meeting("b", 200)]).size).toBe(0);
   });
 });

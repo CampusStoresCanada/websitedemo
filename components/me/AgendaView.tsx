@@ -4,6 +4,7 @@ import AgreeToDocument from "@/components/me/AgreeToDocument";
 import type { PersonAgenda } from "@/lib/conference/person-agenda";
 import type { SwapCapStatus } from "@/lib/scheduler/types";
 import { describeUrgency, URGENCY_CLASS } from "@/lib/conference/deadline-urgency";
+import { previousMeetingBooths } from "@/lib/conference/map-view";
 
 /**
  * A person's days, in order.
@@ -34,6 +35,8 @@ export default function AgendaView({
    * would be, below the deadlines, instead of replacing the whole view.
    */
   const conflicted = new Set(agenda.conflicts.flatMap((c) => [c.a, c.b]));
+  // Where each meeting's walk starts, for the line on the map.
+  const walkFrom = previousMeetingBooths(agenda.items);
   // One "today" for the whole render, so two rows cannot disagree about it.
   const todayISO = new Date().toISOString().slice(0, 10);
 
@@ -211,6 +214,11 @@ export default function AgendaView({
                      * map draws every booth. So link by the suite number, not
                      * by the venue.
                      *
+                     * And carry the booth of the meeting before it, so the map
+                     * draws the walk between them (Steve, 2026-12-10). By
+                     * number, never by company: Ookami and Canadian Custom
+                     * Apparel each hold two booths and meet a buyer at one.
+                     *
                      * A VENUE is not. Vista Salon, Mississauga Ballroom A&D and
                      * the Trade Show Hall are rooms elsewhere in the property,
                      * and nothing is placed on a hotel floor plan because no
@@ -220,12 +228,15 @@ export default function AgendaView({
                      */
                     const suite = item.meetingAssignment?.suiteNumber;
                     if (suite == null) return null;
+                    const params = new URLSearchParams({ at: String(suite) });
+                    const from = walkFrom.get(item.id);
+                    if (from != null) params.set("from", String(from));
                     return (
                       <Link
-                        href={`${mapHref}?find=${encodeURIComponent(String(suite))}`}
-                        className="text-xs font-medium text-[#163D6D] hover:underline"
+                        href={`${mapHref}?${params.toString()}`}
+                        className="shrink-0 rounded-md border border-[#163D6D]/30 px-2 py-0.5 text-xs font-medium text-[#163D6D] hover:bg-[#163D6D]/5"
                       >
-                        Find it
+                        Show on map
                       </Link>
                     );
                   })()}

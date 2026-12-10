@@ -40,6 +40,10 @@ export default async function ConferenceMapPage({
   const { year, edition } = await params;
   const query = await searchParams;
   const find = typeof query.find === "string" ? query.find : undefined;
+  // From a schedule's "Show on map": the booth a meeting is in, and the booth
+  // of the meeting before it, where the walk starts. A search wins if both came.
+  const at = typeof query.at === "string" && !find ? query.at : undefined;
+  const from = typeof query.from === "string" ? query.from : undefined;
   // Pinned in a Circle post: the root layout has already dropped the header
   // and footer; this keeps every link that stays on the floor in the frame.
   const embedded = query.embed === "1";
@@ -120,7 +124,8 @@ export default async function ConferenceMapPage({
       <MemberMap
         surfaces={surfaces}
         things={things}
-        initialQuery={find ?? ""}
+        initialQuery={find ?? at ?? ""}
+        meeting={at ? { at, from } : undefined}
         listView={listView}
         directoryHref={directoryHref}
         embedded={embedded}
