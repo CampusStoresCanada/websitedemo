@@ -31,7 +31,7 @@ export default function OrgAgreements({ status }: { status: OrgLegalStatus }) {
   const peopleOutstanding = people.filter((p) => p.outstanding > 0).length;
 
   return (
-    <section id="agreements" className="rounded-xl border border-gray-200 bg-white p-4">
+    <section id="agreements" className="rounded-xl border border-gray-200 bg-white p-4 scroll-mt-20">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Agreements</h2>
         <p className="text-sm text-gray-500">

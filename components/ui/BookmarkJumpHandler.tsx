@@ -57,6 +57,44 @@ export default function BookmarkJumpHandler() {
     };
   }, [bmhs, bmt, computeHighlight]);
 
+  /*
+    A link to a section (/org/rains#agreements, /me#conference_checklist).
+
+    The page streams in behind app/loading.tsx, so when the browser looks for
+    the section it is not there yet, and it gives up and stays at the top. Every
+    checklist email links this way: RAINS' admin was sent to the agreements and
+    landed on the company's photo, six screens above them (2026-12-14).
+
+    The page's height changes when the section arrives, and again while photos
+    above it load, so that is what this follows. It stops the moment the reader
+    scrolls, taps or types, and never moves someone already part-way down.
+  */
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!id || bmhs || bmt) return;
+
+    const visibleTarget = () => {
+      const el = document.getElementById(id);
+      // Present but hidden is React still holding it back.
+      return el && el.getClientRects().length > 0 ? el : null;
+    };
+    if (visibleTarget() && window.scrollY > 0) return;
+
+    const follow = new ResizeObserver(() => {
+      visibleTarget()?.scrollIntoView({ behavior: "instant", block: "start" });
+    });
+    const readerMoves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => {
+      follow.disconnect();
+      clearTimeout(timer);
+      readerMoves.forEach((type) => window.removeEventListener(type, stop));
+    };
+    const timer = setTimeout(stop, 15_000);
+    readerMoves.forEach((type) => window.addEventListener(type, stop, { passive: true }));
+    follow.observe(document.body);
+    return stop;
+  }, [pathname, bmhs, bmt]);
+
   const dismiss = () => {
     setHighlightRect(null);
     const params = new URLSearchParams(searchParams.toString());

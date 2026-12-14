@@ -18,7 +18,11 @@ vi.mock("@/lib/policy/engine", () => ({
 }));
 vi.mock("@/lib/conference/seats", () => ({ loadSeatHoldings: async () => ({ seats: [] }) }));
 
-import { orgCompanyAgreementsOwed } from "@/lib/conference/legal-acceptance";
+import {
+  computeOrgLegalCompleteness,
+  orgAgreementsOwed,
+  orgCompanyAgreementsOwed,
+} from "@/lib/conference/legal-acceptance";
 
 type Row = Record<string, unknown>;
 
@@ -102,5 +106,60 @@ describe("what the company signs", () => {
 
   it("stays owed when the company has no admin to sign", async () => {
     expect(await owed(base([], []), "partner")).toEqual(["v-exh"]);
+  });
+});
+
+/**
+ * RAINS, 2026-12-14: the admin had accepted their own agreements, the company's
+ * booth agreement was open, and the reminder named neither. A partner needs
+ * both kinds done, and has to be told which kind is left.
+ */
+describe("both kinds, told apart", () => {
+  const person = (id: string, user: string | null, extra: Row = {}) => ({
+    id, conference_id: CONF, organization_id: "partner", user_id: user, canonical_person_id: null,
+    display_name: `Person ${id}`, contact_email: null, assignment_status: "assigned", ...extra,
+  });
+  const left = (people: Row[], acceptances: Row[]) => {
+    const tables = { ...base(acceptances), conference_people: people };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return orgAgreementsOwed(fakeDb(tables) as any, CONF, "partner");
+  };
+  const complete = (people: Row[], acceptances: Row[]) => {
+    const tables = { ...base(acceptances), conference_people: people };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return computeOrgLegalCompleteness(fakeDb(tables) as any, CONF, "partner");
+  };
+  const COMPANY = { user_id: "admin-1", legal_version_id: "v-exh" };
+  const OWN = { user_id: "admin-1", legal_version_id: "v-tc" };
+
+  it("names only the company's when the admin's own are done", async () => {
+    const owed = await left([person("a", "admin-1")], [OWN]);
+    expect(owed).toEqual({ company: ["exhibitor_agreement"], people: [], nobodyNamed: false });
+    expect(await complete([person("a", "admin-1")], [OWN])).toBe(false);
+  });
+
+  it("names only the person's when the company's is signed", async () => {
+    const owed = await left([person("a", "admin-1")], [COMPANY]);
+    expect(owed.company).toEqual([]);
+    expect(owed.people).toEqual([{ name: "Person a", hasAccount: true, documentTypes: ["terms_and_conditions"] }]);
+    expect(await complete([person("a", "admin-1")], [COMPANY])).toBe(false);
+  });
+
+  it("is finished only when both kinds are", async () => {
+    expect(await complete([person("a", "admin-1")], [COMPANY, OWN])).toBe(true);
+  });
+
+  it("is not finished while nobody is named", async () => {
+    expect((await left([], [COMPANY])).nobodyNamed).toBe(true);
+    expect(await complete([], [COMPANY])).toBe(false);
+  });
+
+  it("never chases someone whose place was canceled", async () => {
+    const people = [person("a", "admin-1"), person("b", "staff-1", { assignment_status: "canceled" })];
+    expect((await left(people, [COMPANY, OWN])).people).toEqual([]);
+  });
+
+  it("says when someone has no account to accept with", async () => {
+    expect((await left([person("a", null)], [COMPANY])).people[0].hasAccount).toBe(false);
   });
 });

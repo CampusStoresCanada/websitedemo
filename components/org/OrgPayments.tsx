@@ -17,7 +17,7 @@ export default function OrgPayments({ summary }: { summary: OrgPaymentSummary })
   if (orders.length === 0) return null;
 
   return (
-    <section id="payment" className="rounded-xl border border-gray-200 bg-white p-4">
+    <section id="payment" className="rounded-xl border border-gray-200 bg-white p-4 scroll-mt-20">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Payment</h2>
         <p className="text-sm text-gray-500">

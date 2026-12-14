@@ -10,6 +10,7 @@ import { checklistEmailSuppressed, deriveCheckpointOffsets } from "./checklist-c
 import { loadPersonTaskStatus } from "./checklist-status";
 import { lookupUserEmailsByIds } from "@/lib/supabase/user-lookup";
 import { loadRegistrationList } from "./registration-list";
+import { agreementTitle, orgAgreementsOwed, type OrgAgreementsOwed } from "./legal-acceptance";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -91,6 +92,50 @@ function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+/**
+ * What the agreements card says: exactly which ones are left, and whose.
+ *
+ * A partner owes two kinds, the company's booth agreement and each person's
+ * own, and an admin who has finished one reads "accept your agreements" as
+ * already done. So each kind is named separately, and when the company's is the
+ * only one left the card says the personal ones are finished.
+ *
+ * Null when nothing is open, so the caller keeps the task's own wording.
+ */
+export function describeAgreementsOwed(owed: OrgAgreementsOwed, orgName: string): string | null {
+  const titles = (types: string[]) => types.map((t) => escapeHtml(agreementTitle(t))).join(", ");
+  const strong = (text: string) => `<strong style="color:#111827">${text}</strong>`;
+  const paragraphs: string[] = [];
+
+  if (owed.company.length > 0) {
+    paragraphs.push(
+      `${strong(`Still to accept for ${escapeHtml(orgName)}:`)}<br>${titles(owed.company)}. ` +
+        `You accept ${owed.company.length === 1 ? "this" : "these"} for your company, as its admin.`
+    );
+  }
+  if (owed.people.length > 0) {
+    paragraphs.push(
+      `${strong("Still to accept, each person for themselves:")}<br>` +
+        owed.people
+          .map((p) =>
+            `${escapeHtml(p.name)}: ${titles(p.documentTypes)}` +
+            (p.hasAccount ? "" : " (they need to activate their account first)")
+          )
+          .join("<br>")
+    );
+    paragraphs.push(
+      "Everyone accepts their own, signed in to their own account. Nobody can accept them for someone else."
+    );
+  } else if (owed.nobodyNamed) {
+    paragraphs.push(
+      "Nobody from your team is named for the conference yet. Once they are, each person accepts their own agreements."
+    );
+  } else if (owed.company.length > 0) {
+    paragraphs.push("Everyone you have named so far has accepted their own.");
+  }
+  return paragraphs.length > 0 ? paragraphs.join("<br><br>") : null;
 }
 
 /**
@@ -401,9 +446,16 @@ export async function buildChecklistDigest(
       entityId: task.check_entity_id, taskId: task.id,
     });
     if (!complete) {
+      const agreementsLeft =
+        checkType === "legal_document_accepted"
+          ? describeAgreementsOwed(
+              await orgAgreementsOwed(db, checklist.conference_id, organizationId),
+              org.name
+            )
+          : null;
       openItems.push({
         name: task.name,
-        description: task.description,
+        description: agreementsLeft ?? task.description,
         // Each item's OWN date, falling back to the list's. A list used to
         // carry one date for every task on it, so "45 days until 11 January"
         // was the only urgency anyone saw, whether the thing in front of them

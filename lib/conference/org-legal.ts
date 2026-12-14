@@ -2,7 +2,7 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { requireAuthenticated, canManageOrganization } from "@/lib/auth/guards";
 import { getProgramsConfig, resolveConferenceTier } from "@/lib/policy/engine";
-import { loadPolicyTargeting, orgAdminAcceptedVersionIds } from "./legal-acceptance";
+import { agreementTitle, loadPolicyTargeting, orgAdminAcceptedVersionIds } from "./legal-acceptance";
 import { requiredPolicyEntityIds } from "./legal-policies";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
@@ -68,19 +68,6 @@ export type OrgLegalStatus = {
   /** The viewer's own attendee agreements still open, minus any already in `mine`. */
   ownOutstanding: number;
 };
-
-const TITLES: Record<string, string> = {
-  code_of_conduct: "Vendor Code of Conduct",
-  member_code_of_conduct: "Member Code of Conduct",
-  exhibitor_agreement: "Exhibitor & Booth Agreement",
-  privacy_notice: "Privacy & Recording Release",
-  speaker_agreement: "Speaker & Presenter Agreement",
-  terms_and_conditions: "Terms & Conditions",
-};
-
-const titleFor = (documentType: string) =>
-  TITLES[documentType] ??
-  documentType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 export async function loadOrgLegalStatus(
   db: AdminClient,
@@ -202,7 +189,7 @@ export async function loadOrgLegalStatus(
     // matching getRequiredLegalDocuments.
     if (v.policy_entity_id && !required.has(v.policy_entity_id)) continue;
     const acceptBy = v.policy_entity_id ? acceptByPolicy.get(v.policy_entity_id) ?? null : null;
-    const title = titleFor(v.document_type);
+    const title = agreementTitle(v.document_type);
 
     if (acceptBy === "assignee") {
       theirsTitles.push(title);

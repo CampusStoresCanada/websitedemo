@@ -17,6 +17,7 @@ import type { Database } from "@/lib/database.types";
 import { loadSeatHoldings } from "@/lib/conference/seats";
 import { getProgramsConfig, resolveConferenceTier } from "@/lib/policy/engine";
 import { inForceOrgLinkFilter } from "@/lib/auth/org-link";
+import { LEGAL_DOCUMENT_LABELS, type LegalDocumentType } from "@/lib/constants/conference";
 import {
   isLegallyExempt,
   requiredPolicyEntityIds,
@@ -27,6 +28,19 @@ import {
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 type LegalVersionRow = Database["public"]["Tables"]["conference_legal_versions"]["Row"];
+
+/**
+ * What an agreement is called, on the company's page and in the email that
+ * sends its admin there. One answer, so the name in the email is the name they
+ * find on the page.
+ */
+export function agreementTitle(documentType: string): string {
+  if (documentType === "privacy_notice") return "Privacy & Recording Release";
+  return (
+    LEGAL_DOCUMENT_LABELS[documentType as LegalDocumentType] ??
+    documentType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+  );
+}
 
 /**
  * The version of each conference document in force now: the highest version of
@@ -337,15 +351,69 @@ export async function orgAdminAcceptedVersionIds(
   return new Set((signed ?? []).map((s) => s.legal_version_id));
 }
 
+export type OrgAgreementsOwed = {
+  /** Document types the COMPANY still has to sign, through its own admin. */
+  company: string[];
+  /** Each person with something of their own still to accept, and what. */
+  people: { name: string; hasAccount: boolean; documentTypes: string[] }[];
+  /** No one is named yet, so there is nobody to accept the personal ones. */
+  nobodyNamed: boolean;
+};
+
 /**
- * Org-level rollup for the checklist engine: has the company signed what it
- * signs (orgCompanyAgreementsOwed), and has every one of this org's
- * registered people (who have a platform account — an unassigned/imported
- * seat with no user_id can't have accepted anything, so it counts as
- * incomplete) accepted everything the catalog policy graph requires of them.
- * Mirrors getPersonAssigneeLegalGate's per-person registrant construction
- * (lib/actions/conference-legal.ts), just aggregated across the whole org
- * instead of gating one scanned attendee.
+ * Every agreement an organisation still has open, split by who accepts it: what
+ * the company signs (orgCompanyAgreementsOwed), and what each of its registered
+ * people accepts for themselves (personOwedAgreements, the one rule the check-in
+ * desk uses: their login's acceptances or ones taken for them at the desk).
+ * A partner needs BOTH done.
+ *
+ * ⛔ The reminder email and the "is this done" check read this one answer. The
+ * email used to say only "accept your conference agreements", so RAINS' admin,
+ * who had accepted all three of their own, was asked four times without being
+ * told the booth agreement was the one left (2026-12-14).
+ */
+export async function orgAgreementsOwed(
+  db: AdminClient,
+  conferenceId: string,
+  organizationId: string
+): Promise<OrgAgreementsOwed> {
+  const [companyVersionIds, { data: rows }] = await Promise.all([
+    orgCompanyAgreementsOwed(db, conferenceId, organizationId),
+    db
+      .from("conference_people")
+      .select("id, display_name, contact_email, user_id, assignment_status")
+      .eq("conference_id", conferenceId)
+      .eq("organization_id", organizationId),
+  ]);
+
+  let company: string[] = [];
+  if (companyVersionIds.length > 0) {
+    const { data: current } = await loadCurrentLegalVersions(db, conferenceId);
+    company = current.filter((v) => companyVersionIds.includes(v.id)).map((v) => v.document_type);
+  }
+
+  // The same roster the company's page shows: a canceled person owes nothing.
+  const roster = (rows ?? []).filter((p) => p.assignment_status !== "canceled");
+  const people = await Promise.all(
+    roster.map(async (p) => ({
+      name: (p.display_name as string | null)?.trim() || (p.contact_email as string | null) || "Unnamed",
+      hasAccount: !!p.user_id,
+      documentTypes: (await personOwedAgreements(db, conferenceId, p.id as string)).map((d) => d.documentType),
+    }))
+  );
+  return {
+    company,
+    people: people
+      .filter((p) => p.documentTypes.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    nobodyNamed: roster.length === 0,
+  };
+}
+
+/**
+ * Org-level rollup for the checklist engine: the company has signed what it
+ * signs, and every registered person has accepted everything the catalog policy
+ * graph requires of them. Nobody registered yet is not complete.
  *
  * ⛔ Until 2026-11-24 this read only the attendees (role "assignee"), so the
  * Exhibitor & Booth Agreement, accept_by "buyer", was never checked even
@@ -356,20 +424,6 @@ export async function computeOrgLegalCompleteness(
   conferenceId: string,
   organizationId: string
 ): Promise<boolean> {
-  if ((await orgCompanyAgreementsOwed(db, conferenceId, organizationId)).length > 0) return false;
-
-  const { data: people } = await db
-    .from("conference_people")
-    .select("id")
-    .eq("conference_id", conferenceId)
-    .eq("organization_id", organizationId);
-  if (!people || people.length === 0) return false; // nobody registered yet — not complete
-
-  // Per person, by the one rule the check-in desk uses: their login's
-  // acceptances or ones taken for them at the desk (personOwedAgreements).
-  for (const person of people) {
-    if ((await personOwedAgreements(db, conferenceId, person.id as string)).length > 0) return false;
-  }
-
-  return true;
+  const owed = await orgAgreementsOwed(db, conferenceId, organizationId);
+  return owed.company.length === 0 && owed.people.length === 0 && !owed.nobodyNamed;
 }
