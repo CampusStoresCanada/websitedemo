@@ -20,7 +20,7 @@ function input(over: Partial<AgmAgendaInput> = {}): AgmAgendaInput {
       { number: 3, heading: "Adjournment", speaker: "Chair" },
     ],
     times: [
-      { label: "Pacific Time", start: "9:00 am", end: "10:00 am" },
+      { label: "BC Time", start: "10:00 am", end: "11:00 am" },
       { label: "Newfoundland Time", start: "1:30 pm", end: "2:30 pm" },
     ],
     meetingUrl: "https://example.zoom.us/j/123",
@@ -67,7 +67,7 @@ describe("buildAgmAgenda — the practical detail", () => {
     // A national membership on one call. This line has caused more confusion
     // than anything else in the notice.
     const a = buildAgmAgenda(input());
-    expect(a.html).toMatch(/Pacific Time — 9:00 am to 10:00 am/);
+    expect(a.html).toMatch(/BC Time — 10:00 am to 11:00 am/);
     expect(a.html).toMatch(/Newfoundland Time — 1:30 pm to 2:30 pm/);
   });
 

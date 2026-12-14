@@ -6,8 +6,8 @@ const INPUT: AgmScriptInput = {
   cycleYear: 2027,
   agmDate: "2027-01-21",
   times: [
-    { label: "Pacific Time", start: "9:00 am", end: "10:00 am" },
-    { label: "Mountain Time", start: "10:00 am", end: "11:00 am" },
+    { label: "BC Time", start: "10:00 am", end: "11:00 am" },
+    { label: "Alberta Time", start: "11:00 am", end: "12:00 pm" },
     { label: "Eastern Time", start: "12:00 pm", end: "1:00 pm" },
     { label: "Newfoundland Time", start: "1:30 pm", end: "2:30 pm" },
   ],
@@ -31,7 +31,7 @@ describe("what the script generates", () => {
   const s = buildAgmScript(INPUT);
 
   it("carries every timezone and the meeting link", () => {
-    expect(s.markdown).toContain("Pacific Time — 9:00 am – 10:00 am");
+    expect(s.markdown).toContain("BC Time — 10:00 am – 11:00 am");
     expect(s.markdown).toContain("Newfoundland Time — 1:30 pm – 2:30 pm");
     expect(s.markdown).toContain("https://meet.google.com/example");
   });

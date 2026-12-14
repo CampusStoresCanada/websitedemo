@@ -3291,14 +3291,22 @@ export async function getNominatingCommitteeReport(
 }
 
 /**
- * The times CSC states on every AGM notice and script. Six zones, because the
- * membership spans them and a single "1:00 pm Eastern" makes half the country
- * do arithmetic at seven in the morning.
+ * The times CSC states on the AGM script and the generated agenda, for a
+ * meeting at noon Eastern in January. Every zone, because the membership spans
+ * them and a single "12:00 pm Eastern" makes half the country do arithmetic at
+ * seven in the morning.
+ *
+ * BC, Alberta and Manitoba stay on daylight time all year, so in January they
+ * are an hour later than the old winter offsets: BC 10:00, Alberta 11:00,
+ * Manitoba noon. Alberta matches Saskatchewan and Manitoba matches Eastern.
+ * Written out rather than computed because time-zone data still differs by
+ * machine on those provinces.
  */
 const CSC_MEETING_TIMES = [
-  { label: "Pacific Time", start: "9:00 am", end: "10:00 am" },
-  { label: "Mountain Time", start: "10:00 am", end: "11:00 am" },
-  { label: "Central Time", start: "11:00 am", end: "12:00 pm" },
+  { label: "BC Time", start: "10:00 am", end: "11:00 am" },
+  { label: "Alberta Time", start: "11:00 am", end: "12:00 pm" },
+  { label: "Saskatchewan Time", start: "11:00 am", end: "12:00 pm" },
+  { label: "Manitoba Time", start: "12:00 pm", end: "1:00 pm" },
   { label: "Eastern Time", start: "12:00 pm", end: "1:00 pm" },
   { label: "Atlantic Time", start: "1:00 pm", end: "2:00 pm" },
   { label: "Newfoundland Time", start: "1:30 pm", end: "2:30 pm" },
