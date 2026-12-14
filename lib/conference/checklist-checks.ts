@@ -13,6 +13,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { loadDirectoryCompleteness } from "@/lib/publication/completeness-loader";
 import { computeOrgLegalCompleteness, personOwedAgreements } from "./legal-acceptance";
 import { declaredSeatsToFill } from "./seats";
+import { balancesThatRideOnARegistration } from "./included-seats";
 import type { CheckType, StaffCheckType } from "./checklist-check-types";
 import { formatDayMonth } from "@/lib/time/supabase-timestamp";
 
@@ -50,6 +51,15 @@ export const CHECKS: Record<CheckType, (args: CheckArgs) => Promise<boolean>> = 
    *
    * Kind rather than every seat-bearing entity, deliberately: `event` and
    * `membership_renewal` also carry seats, and neither is booth staff.
+   *
+   * ⛔ A seat that came WITH a registration is not a ticket to hand out. A
+   * Full Conference, CANCOLL, Board or day-pass registration mints its own
+   * Meet & Greet and Offsite seats, and whoever holds the registration holds
+   * them (included-seats.ts). Counting them asked member stores to "assign
+   * your social event tickets" for socials no one bought: Susan Marsden (KPU)
+   * got it on 2026-12-11 and 12-14 because her registration was empty for
+   * four days, and the socials riding on it went empty with it. Steve: "Delegate
+   * tickets don't need the social events assigned."
    */
   async seat_assigned({ db, organizationId, conferenceId, entityId }) {
     if (!entityId) return true; // malformed task — never blocks, but shouldn't happen (form requires it)
@@ -61,14 +71,19 @@ export const CHECKS: Record<CheckType, (args: CheckArgs) => Promise<boolean>> = 
       .maybeSingle();
     if (!named?.kind) return true;
 
-    const { data: seats } = await db
+    const { data: held } = await db
       .from("entity_balance_seats")
-      .select("entity_id, holder_person_id, entity:conference_entities!inner(kind)")
+      .select("entity_id, holder_person_id, balance_id, entity:conference_entities!inner(kind)")
       .eq("organization_id", organizationId)
       .eq("conference_id", conferenceId)
       .eq("entity.kind", named.kind);
-    // Genuinely nothing of this kind on their account.
-    if (!seats || seats.length === 0) return true;
+    const riders = await balancesThatRideOnARegistration(
+      db,
+      [...new Set((held ?? []).map((s) => s.balance_id).filter((id): id is string => Boolean(id)))]
+    );
+    const seats = (held ?? []).filter((s) => !(s.balance_id && riders.has(s.balance_id)));
+    // Genuinely nothing of this kind on their account to hand out.
+    if (seats.length === 0) return true;
 
     const byEntity = new Map<string, (boolean | null)[]>();
     for (const row of seats) {

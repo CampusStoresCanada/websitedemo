@@ -89,6 +89,45 @@ async function siblingEventSeats(
     .sort((a, b) => (a.seatIndex ?? 0) - (b.seatIndex ?? 0) || a.seatId.localeCompare(b.seatId));
 }
 
+/**
+ * Of these balances, the ones a REGISTRATION's purchase minted for something
+ * else: the Meet & Greet and Offsite that come with a Full Conference, CANCOLL,
+ * Board or day-pass registration. Their seats follow the registration's holder
+ * (seatIncludedEvents / freeIncludedEvents), so nobody names them separately.
+ *
+ * The purchase names the registration, not the event: the same test the org
+ * seat list uses for `bundled`, narrowed to a registration. A booth's staff
+ * registrations are bundled too, but nobody holds a booth, so they stay out.
+ * A CANCOLL switch leaves the events on the paid purchase, which still names
+ * the registration, so they are caught without following the conversion.
+ */
+export async function balancesThatRideOnARegistration(
+  db: AdminClient,
+  balanceIds: string[]
+): Promise<Set<string>> {
+  const riders = new Set<string>();
+  if (balanceIds.length === 0) return riders;
+  const { data: balances } = await db
+    .from("entity_balances")
+    .select("id, entity_id, purchase:entity_purchases(offer_entity_id)")
+    .in("id", balanceIds);
+  const offerByBalance = new Map<string, { entityId: string; offerId: string }>();
+  for (const b of balances ?? []) {
+    const offerId = (b.purchase as { offer_entity_id: string | null } | null)?.offer_entity_id ?? null;
+    if (offerId && offerId !== b.entity_id) offerByBalance.set(b.id as string, { entityId: b.entity_id as string, offerId });
+  }
+  if (offerByBalance.size === 0) return riders;
+  const { data: offers } = await db
+    .from("conference_entities")
+    .select("id, kind")
+    .in("id", [...new Set([...offerByBalance.values()].map((o) => o.offerId))]);
+  const registrations = new Set((offers ?? []).filter((o) => o.kind === "registration").map((o) => o.id as string));
+  for (const [balanceId, { offerId }] of offerByBalance) {
+    if (registrations.has(offerId)) riders.add(balanceId);
+  }
+  return riders;
+}
+
 /** Seat the registration's holder in one open seat of each event it includes. */
 export async function seatIncludedEvents(
   db: AdminClient,
