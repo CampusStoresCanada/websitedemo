@@ -4040,7 +4040,13 @@ export async function attachFinancialStatements(params: {
 export async function getMemberAgmPackage(
   slug: string,
   profileId: string,
-  organizations: { organization_id: string; role: string; status: string }[]
+  organizations: { organization_id: string; role: string; status: string }[],
+  /**
+   * A CSC super admin reads the whole package, documents included, without
+   * administering a member store. `blocked` still reports the member verdict;
+   * this only decides whether the private documents are signed for the caller.
+   */
+  opts: { superAdmin?: boolean } = {}
 ): Promise<
   | {
       election: ScheduledElection;
@@ -4097,8 +4103,10 @@ export async function getMemberAgmPackage(
     .limit(1)
     .maybeSingle();
 
+  const mayReadDocuments = !blocked || opts.superAdmin === true;
+
   let financials: { filename: string; url: string } | null = null;
-  if (!blocked && meeting?.id) {
+  if (mayReadDocuments && meeting?.id) {
     const { data: fin } = await db
       .from("board_documents")
       .select("title, storage_path")
@@ -4122,9 +4130,9 @@ export async function getMemberAgmPackage(
   }
 
   // Same rule as the statements: a short-lived signed URL, only for a caller
-  // already shown to administer an eligible store.
+  // already shown to administer an eligible store, or a CSC super admin.
   const officerReports: { label: string; filename: string; url: string }[] = [];
-  if (!blocked && meeting?.id) {
+  if (mayReadDocuments && meeting?.id) {
     for (const r of await getMeetingReports(meeting.id as string)) {
       if (!r.document?.storagePath) continue;
       const { data: signed } = await db.storage

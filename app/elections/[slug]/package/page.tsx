@@ -76,7 +76,10 @@ export default async function AgmPackagePage({
       <SignInPrompt returnTo={`/elections/${slug}/package`} action="read your AGM package" />
     );
 
-  const pkg = await getMemberAgmPackage(slug, auth.user.id, auth.organizations);
+  // CSC's super admins run the meeting. They read the whole package at the
+  // plain address; members still need to administer an eligible store.
+  const superAdmin = auth.globalRole === "super_admin";
+  const pkg = await getMemberAgmPackage(slug, auth.user.id, auth.organizations, { superAdmin });
   if (!pkg) {
     return (
       <ElectionShell eyebrow="Campus Stores Canada · Elections" title="Not found">
@@ -88,9 +91,9 @@ export default async function AgmPackagePage({
   const { election } = pkg;
   const eyebrow = `Campus Stores Canada · ${election.cycleYear} Annual General Meeting`;
 
-  // "You do not administer a member store" is the correct answer for CSC's own
-  // staff and the wrong one for a committee trying to see what members get.
-  if (pkg.blocked && !previewing) {
+  // A member who is not a store admin is told why. A super admin is let in, and
+  // an admin can look with ?preview=1.
+  if (pkg.blocked && !previewing && !superAdmin) {
     return (
       <ElectionShell eyebrow={eyebrow} title="Your AGM package">
         <Notice tone="warning">{pkg.blocked}</Notice>
@@ -100,7 +103,9 @@ export default async function AgmPackagePage({
 
   return (
     <ElectionShell eyebrow={eyebrow} title="Your AGM package">
-      {previewing && <Notice tone="info">{PREVIEW_BANNER}</Notice>}
+      {(previewing || (superAdmin && pkg.blocked)) && (
+        <Notice tone="info">{PREVIEW_BANNER}</Notice>
+      )}
       <p className="text-sm text-gray-700">
         The {election.cycleYear} annual general meeting is on{" "}
         <strong>{longDate(election.schedule.agmDate)}</strong>. Everything below is the material
