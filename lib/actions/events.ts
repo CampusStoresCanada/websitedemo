@@ -397,7 +397,7 @@ export async function approveEvent(
 
   const { data: existing } = await adminClient
     .from("events")
-    .select("status, title, is_virtual, starts_at, ends_at, created_by")
+    .select("status, title, is_virtual, starts_at, ends_at, created_by, virtual_link")
     .eq("id", id)
     .single();
 
@@ -413,9 +413,11 @@ export async function approveEvent(
     creatorEmail = authUser?.user?.email ?? undefined;
   }
 
-  // Mint a Meet link for virtual events before publishing
+  // Mint a Meet link for virtual events before publishing — unless the event
+  // already has one. A link somebody typed in is the one they have handed out;
+  // replacing it on publish sends people to an empty room.
   const meetUpdates: Record<string, string> = {};
-  if (existing.is_virtual) {
+  if (existing.is_virtual && !existing.virtual_link) {
     if (existing.starts_at) {
       const meetResult = await createCalendarEventWithMeet({
         eventId: id,
@@ -481,7 +483,7 @@ export async function transitionEventStatus(
 
   const { data: existing } = await adminClient
     .from("events")
-    .select("status, title, is_virtual, starts_at, ends_at, google_event_id, created_by")
+    .select("status, title, is_virtual, starts_at, ends_at, google_event_id, created_by, virtual_link")
     .eq("id", id)
     .single();
 
@@ -497,8 +499,16 @@ export async function transitionEventStatus(
 
   const extraUpdates: Record<string, string | null> = {};
 
-  // Mint Meet link when a draft virtual event goes to published
-  if (newStatus === "published" && existing.is_virtual && !existing.google_event_id && existing.starts_at) {
+  // Mint Meet link when a draft virtual event goes to published, unless it
+  // already has a link: that link is the one already handed out (the 2027 AGM's
+  // is on the agenda), and minting would silently replace it.
+  if (
+    newStatus === "published" &&
+    existing.is_virtual &&
+    !existing.google_event_id &&
+    !existing.virtual_link &&
+    existing.starts_at
+  ) {
     let creatorEmail: string | undefined;
     if (existing.created_by) {
       const { data: authUser } = await adminClient.auth.admin.getUserById(existing.created_by);
