@@ -3,6 +3,9 @@
 // Proven against the sandbox on 2026-11-03 (docs/purolator/). The token call
 // accepts exactly one shape: Basic client_id:secret, the x-api-key header,
 // and a JSON client_credentials body; anything else is a vague 400.
+// Since about Dec 2026 the body must also name `scope: "portal_api"` (the spec
+// marks it required); without it the token call is 400 invalid_scope. The
+// token comes back scoped portal_api_sandbox or portal_api for the host.
 //
 // A 403 "Invalid key=value pair ... in Authorization header" means the ROUTE
 // does not exist (it is AWS API Gateway talking), not that auth failed.
@@ -72,7 +75,7 @@ async function getToken(): Promise<string> {
       "x-api-key": apiKey,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ grant_type: "client_credentials" }),
+    body: JSON.stringify({ grant_type: "client_credentials", scope: "portal_api" }),
   });
   if (!res.ok) {
     // Never echo the body: it can repeat what we sent.
