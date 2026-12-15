@@ -97,6 +97,42 @@ describe("cases the meeting actually varies on", () => {
     expect((s.markdown.match(/so moves/g) ?? []).length).toBe(3);
   });
 
+  it("numbers the agenda the way CSC's does, with the accountant under the Treasurer's Report", () => {
+    const s = buildAgmScript(INPUT);
+    const numbered = s.blocks.filter((b) => b.number !== null).map((b) => b.heading);
+    expect(numbered).toEqual([
+      "Call to Order",
+      "Receipt of Minutes",
+      "President's Report",
+      "Treasurer's Report",
+      "Nominating Committee Report",
+      "Other Business",
+      "Adjournment",
+    ]);
+    expect(s.markdown).toContain("Treasurer's Report, continued: Appointment of Public Accountant");
+  });
+
+  it("lists the elected directors by last name, whatever order they arrive in", () => {
+    const s = buildAgmScript({
+      ...INPUT,
+      acclaimed: true,
+      elected: [
+        { name: "Jackie Nguyen", institution: "NorQuest College" },
+        { name: "Jason Kack", institution: "McGill University" },
+        { name: "Trish Linden-Teasdale", institution: "Saint Francis Xavier University" },
+        { name: "Shannon Blackadder", institution: "University of Calgary" },
+      ],
+    });
+    const lines = s.blocks.find((b) => b.heading === "Nominating Committee Report")!.lines;
+    const from = lines.findIndex((l) => l.includes("acclaimed Board member"));
+    expect(lines.slice(from + 1, from + 5).map((l) => l.trim().split(",")[0])).toEqual([
+      "Shannon Blackadder",
+      "Jason Kack",
+      "Trish Linden-Teasdale",
+      "Jackie Nguyen",
+    ]);
+  });
+
   it("copes with no pollster named", () => {
     const s = buildAgmScript({ ...INPUT, pollster: null });
     expect(s.markdown).toContain("The vote will now be opened for this Motion");

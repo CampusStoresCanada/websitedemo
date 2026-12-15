@@ -3214,10 +3214,14 @@ export async function getNominatingCommitteeReport(
     .maybeSingle();
 
   // A term ending in the cycle year is up for election; anything later continues.
+  // A term STARTING in the cycle year is this election's own result, written
+  // the moment it is certified, and is neither: counted as continuing, it put
+  // every re-elected director on the "second year" list beside their own
+  // candidacy.
   const { data: terms } = await db
     .from("governance_role_assignments")
     .select(
-      "term_end, person_profile_id, organization_id, profiles:person_profile_id(display_name), organizations:organization_id(name, province)"
+      "term_start, term_end, person_profile_id, organization_id, profiles:person_profile_id(display_name), organizations:organization_id(name, province)"
     )
     .eq("body_id", election.bodyId)
     .eq("role_key", "director")
@@ -3240,6 +3244,7 @@ export async function getNominatingCommitteeReport(
   const continuing: ReportDirector[] = [];
   const completing: ReportDirector[] = [];
   for (const t of terms ?? []) {
+    if (Number(String(t.term_start ?? "").slice(0, 4)) >= election.cycleYear) continue;
     const endYear = Number((t.term_end as string).slice(0, 4));
     const d = toDirector(t as Parameters<typeof toDirector>[0]);
     if (endYear === election.cycleYear) completing.push(d);
@@ -3312,14 +3317,22 @@ const CSC_MEETING_TIMES = [
   { label: "Newfoundland Time", start: "1:30 pm", end: "2:30 pm" },
 ];
 
-async function officerNamed(bodyId: string, roleKey: string) {
+/**
+ * Whoever holds the office on the meeting date. Officers serve until the AGM,
+ * so by the time the script is needed their term_end IS the meeting date;
+ * asking for an open-ended term found nobody and chaired the meeting with
+ * "the President".
+ */
+async function officerNamed(bodyId: string, roleKey: string, onDate: string) {
   const db = createAdminClient();
   const { data } = await db
     .from("governance_role_assignments")
     .select("profiles:person_profile_id(display_name), organizations:organization_id(name)")
     .eq("body_id", bodyId)
     .eq("role_key", roleKey)
-    .is("term_end", null)
+    .lte("term_start", onDate)
+    .or(`term_end.is.null,term_end.gte.${onDate}`)
+    .order("term_start", { ascending: false })
     .limit(1);
   const row = data?.[0];
   if (!row) return null;
@@ -3349,10 +3362,10 @@ export async function getAgmScript(
   if (!election) return null;
 
   const [president, treasurer, pastPresident, ed] = await Promise.all([
-    officerNamed(election.bodyId, "president"),
-    officerNamed(election.bodyId, "treasurer"),
-    officerNamed(election.bodyId, "past_president"),
-    officerNamed(election.bodyId, "executive_director"),
+    officerNamed(election.bodyId, "president", election.schedule.agmDate),
+    officerNamed(election.bodyId, "treasurer", election.schedule.agmDate),
+    officerNamed(election.bodyId, "past_president", election.schedule.agmDate),
+    officerNamed(election.bodyId, "executive_director", election.schedule.agmDate),
   ]);
 
   // The most recent AGM before this one, for the receipt-of-minutes item.

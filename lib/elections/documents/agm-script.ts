@@ -117,6 +117,12 @@ export function buildAgmScript(input: AgmScriptInput): AgmScript {
   const ed = input.executiveDirector.split(" ")[0];
   const outstanding: string[] = [];
   const blocks: ScriptBlock[] = [];
+  // The script says "(in order by last name)", so make it true whatever order
+  // the election record hands them over in.
+  const lastName = (p: ScriptPerson) => p.name.trim().split(/\s+/).pop() ?? p.name;
+  const elected = [...input.elected].sort(
+    (a, b) => lastName(a).localeCompare(lastName(b)) || a.name.localeCompare(b.name)
+  );
 
   blocks.push({
     number: null,
@@ -213,9 +219,12 @@ export function buildAgmScript(input: AgmScriptInput): AgmScript {
   });
   outstanding.push(`Financial report narrative for the year ended ${plainDate(input.fiscalYearEnd)}`);
 
+  // Unnumbered: CSC's agenda carries the appointment as a sub-item of the
+  // Treasurer's Report, and a script numbered one ahead of the agenda in the
+  // members' hands has the chair announcing the wrong item from here on.
   blocks.push({
-    number: 5,
-    heading: "Appointment of Public Accountant",
+    number: null,
+    heading: "Treasurer's Report, continued: Appointment of Public Accountant",
     speaker: input.treasurer?.name ?? "Treasurer",
     lines: [
       "We now must appoint the public accountant who will review our financials for the coming year. Under the Canada Not-For-Profit Act, we are required to appoint a public accountant at each annual meeting to conduct a review engagement of CSC's finances.",
@@ -253,7 +262,7 @@ export function buildAgmScript(input: AgmScriptInput): AgmScript {
       ? []
       : [
           `I'll start by introducing our ${input.elected.length} ${input.acclaimed ? "acclaimed" : "elected"} Board member${input.elected.length === 1 ? "" : "s"} (in order by last name).`,
-          ...input.elected.map((p) => `   ${p.name}, ${p.institution}`),
+          ...elected.map((p) => `   ${p.name}, ${p.institution}`),
           "Congratulations everyone!",
         ]),
     "Our continuing Board members are (in no particular order):",
