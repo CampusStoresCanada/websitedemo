@@ -1,0 +1,252 @@
+{
+ "status": 200,
+ "response": {
+  "searchResult": [
+   {
+    "sequenceId": 1,
+    "trackingId": "335996873337",
+    "status": "FOUND",
+    "shipmentIndex": 0,
+    "packageIndex": 0,
+    "type": "PIN"
+   }
+  ],
+  "shipment": [
+   {
+    "id": 0,
+    "status": {
+     "code": "DEL",
+     "description": "Delivered"
+    },
+    "shipmentPin": "335996873337",
+    "shipmentCreated": "2026-12-10",
+    "pieceTotalCount": 1,
+    "details": {
+     "returnShipment": false,
+     "product": {
+      "code": "000000000000000202",
+      "description": "Purolator Express"
+     },
+     "shipper": {
+      "city": "HAMILTON",
+      "provinceState": "ON",
+      "countryCode": "CA"
+     },
+     "receiver": {
+      "city": "THE PAS",
+      "provinceState": "MB",
+      "countryCode": "CA"
+     },
+     "weight": {
+      "unit": "LB",
+      "value": 1
+     }
+    },
+    "package": [
+     {
+      "id": 0,
+      "pin": "335996873337",
+      "status": {
+       "code": "DEL",
+       "description": "Delivered"
+      },
+      "estimatedDeliveryDate": "2026-12-15",
+      "packageCreated": "2026-12-11",
+      "packageReceived": "2026-12-11 15:47:56",
+      "lastEvent": {
+       "dateTime": "2026-12-15T13:33:04-05:00",
+       "code": "9000",
+       "reasonCode": "SIGNATURE_RECV",
+       "description": "Shipment Delivered",
+       "location": {
+        "city": "THE PAS",
+        "provinceState": "MB",
+        "countryCode": "CA"
+       },
+       "x12": {
+        "AT701": "X1",
+        "AT702": "NS"
+       },
+       "terminal": "386",
+       "routeId": "45P"
+      },
+      "details": {
+       "deliveryDetails": {},
+       "weight": {
+        "declaredUnit": "LB",
+        "declaredValue": 1
+       }
+      },
+      "events": [
+       {
+        "dateTime": "2026-12-15T13:33:04-05:00",
+        "code": "9000",
+        "reasonCode": "SIGNATURE_RECV",
+        "description": "Shipment Delivered",
+        "location": {
+         "city": "THE PAS",
+         "provinceState": "MB",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X1",
+         "AT702": "NS"
+        },
+        "terminal": "386",
+        "routeId": "45P"
+       },
+       {
+        "dateTime": "2026-12-15T10:10:56-05:00",
+        "code": "4200",
+        "reasonCode": "INFERRED",
+        "description": "On vehicle for delivery",
+        "location": {
+         "city": "THE PAS",
+         "provinceState": "MB",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X6",
+         "AT702": "NS"
+        },
+        "terminal": "386",
+        "routeId": "45P"
+       },
+       {
+        "dateTime": "2026-12-15T09:24:40-05:00",
+        "code": "4060",
+        "description": "Arrived at sort facility",
+        "location": {
+         "city": "THE PAS",
+         "provinceState": "MB",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X4",
+         "AT702": "NS"
+        },
+        "terminal": "386",
+        "routeId": "45P"
+       },
+       {
+        "dateTime": "2026-12-14T00:29:09-05:00",
+        "code": "7520",
+        "reasonCode": "CONTAINER",
+        "description": "Departed sort facility",
+        "location": {
+         "city": "WINNIPEG",
+         "provinceState": "MB",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "P1",
+         "AT702": "NS"
+        },
+        "terminal": "506",
+        "routeId": "999"
+       },
+       {
+        "dateTime": "2026-12-12T05:27:50-05:00",
+        "code": "0300",
+        "reasonCode": "IN_TERMINAL",
+        "description": "Arrived at sort facility",
+        "location": {
+         "city": "WINNIPEG",
+         "provinceState": "MB",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X4",
+         "AT702": "NS"
+        },
+        "terminal": "506",
+        "routeId": "999"
+       },
+       {
+        "dateTime": "2026-12-11T20:28:44-05:00",
+        "code": "7520",
+        "reasonCode": "CONTAINER",
+        "description": "Departed sort facility",
+        "location": {
+         "city": "MOUNT HOPE                              ",
+         "provinceState": "ON",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "P1",
+         "AT702": "NS"
+        },
+        "terminal": "160",
+        "routeId": "YWG"
+       },
+       {
+        "dateTime": "2026-12-11T20:24:58-05:00",
+        "code": "7220",
+        "description": "Arrived at sort facility",
+        "location": {
+         "city": "MOUNT HOPE                              ",
+         "provinceState": "ON",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X4",
+         "AT702": "NS"
+        },
+        "terminal": "160",
+        "routeId": "277"
+       },
+       {
+        "dateTime": "2026-12-11T17:39:47-05:00",
+        "code": "0300",
+        "reasonCode": "IN_TERMINAL",
+        "description": "Arrived at sort facility",
+        "location": {
+         "city": "MOUNT HOPE                              ",
+         "provinceState": "ON",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X4",
+         "AT702": "NS"
+        },
+        "terminal": "160",
+        "routeId": "999"
+       },
+       {
+        "dateTime": "2026-12-11T15:47:56-05:00",
+        "code": "2300",
+        "description": "Picked up by Purolator",
+        "location": {
+         "city": "HAMILTON",
+         "provinceState": "ON",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "X3",
+         "AT702": "NS"
+        },
+        "terminal": "492",
+        "routeId": "05A"
+       },
+       {
+        "dateTime": "2026-12-10T17:54:08-05:00",
+        "code": "3010",
+        "description": "Label information electronically submitted",
+        "location": {
+         "city": "PUROLATOR",
+         "countryCode": "CA"
+        },
+        "x12": {
+         "AT701": "XB",
+         "AT702": "NS"
+        },
+        "terminal": "000",
+        "routeId": "ZZZ"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

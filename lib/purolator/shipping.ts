@@ -241,8 +241,9 @@ export async function voidShipment(shipmentPin: string): Promise<void> {
   }
 }
 
-// Purolator's code for an account number it does not know.
-const INVALID_ACCOUNT_CODE = "9001-13";
+// Purolator's codes for an account number it does not know: the sandbox says
+// 9001-13, production says 9001-14 (seen 2026-12-15), same wording.
+const INVALID_ACCOUNT_CODES = ["9001-13", "9001-14"];
 
 /**
  * Is this a Purolator account our key can bill to? A validate-only booking
@@ -268,7 +269,7 @@ export async function checkBillingAccount(
     );
     return { ok: true };
   } catch (e) {
-    if (e instanceof PurolatorError && e.codes.includes(INVALID_ACCOUNT_CODE)) {
+    if (e instanceof PurolatorError && e.codes.some((c) => INVALID_ACCOUNT_CODES.includes(c))) {
       return { ok: false, reason: "Purolator doesn't recognise that account number." };
     }
     throw e;

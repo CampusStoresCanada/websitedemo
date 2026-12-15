@@ -3,6 +3,7 @@
 // ⚠️ The sandbox answers every search with the same canned 2024 shipment
 // ("Out for Delivery", Purolator Express), whatever PIN you send (seen
 // 2026-11-04). The shape is real; the contents prove nothing until production.
+// Production read on 2026-12-15: fixtures/track-delivered-production.json.
 
 import "server-only";
 import { purolatorRequest } from "./client";
@@ -24,6 +25,7 @@ export interface TrackingSummary {
 type RawEvent = { dateTime?: string; description?: string; location?: { city?: string; provinceState?: string } };
 type RawPackage = {
   pin?: string;
+  status?: { code?: string };
   lastEvent?: RawEvent;
   details?: { deliveryDetails?: { deliveryDateTime?: string; name?: string } };
 };
@@ -47,17 +49,23 @@ export function toTrackingSummaries(res: TrackResponse): TrackingSummary[] {
       .map((p) => p.lastEvent)
       .filter((e): e is RawEvent => Boolean(e?.dateTime))
       .sort((a, b) => String(b.dateTime).localeCompare(String(a.dateTime)))[0];
-    const deliveries = packages.map((p) => p.details?.deliveryDetails);
-    const allDelivered = packages.length > 0 && deliveries.every((d) => d?.deliveryDateTime);
+    // Production leaves deliveryDetails EMPTY on a delivered box (seen
+    // 2026-12-15): the box's status is DEL and its last event is the delivery.
+    const deliveredTimes = packages.map(
+      (p) =>
+        p.details?.deliveryDetails?.deliveryDateTime ??
+        (p.status?.code === "DEL" ? p.lastEvent?.dateTime : undefined)
+    );
+    const allDelivered = packages.length > 0 && deliveredTimes.every(Boolean);
     return {
       shipmentPin: String(s.shipmentPin ?? ""),
       code: s.status?.code ?? null,
       status: s.status?.description ?? null,
       lastEvent: describeEvent(newest),
-      deliveredAt: allDelivered
-        ? deliveries.map((d) => d!.deliveryDateTime!).sort().at(-1)!
+      deliveredAt: allDelivered ? (deliveredTimes as string[]).sort().at(-1)! : null,
+      deliveredTo: allDelivered
+        ? packages.map((p) => p.details?.deliveryDetails?.name).find(Boolean) ?? null
         : null,
-      deliveredTo: allDelivered ? deliveries.find((d) => d?.name)?.name ?? null : null,
     };
   });
 }

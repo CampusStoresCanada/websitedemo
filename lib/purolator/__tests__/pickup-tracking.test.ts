@@ -149,6 +149,19 @@ describe("tracking", () => {
     expect(all[0]).toMatchObject({ deliveredAt: "2027-02-08T11:30:00-07:00", deliveredTo: "J SMITH" });
   });
 
+  it("reads production's delivered box: empty deliveryDetails, DEL status, delivery as the last event", async () => {
+    mockPurolator([respond("track-delivered-production")]);
+    const [t] = await trackShipments(["335996873337"]);
+    expect(t).toEqual({
+      shipmentPin: "335996873337",
+      code: "DEL",
+      status: "Delivered",
+      lastEvent: "Shipment Delivered, THE PAS MB",
+      deliveredAt: "2026-12-15T13:33:04-05:00",
+      deliveredTo: null,
+    });
+  });
+
   it("asks in batches of 25", async () => {
     const calls = mockPurolator([respond("track-new"), respond("track-new")]);
     await trackShipments(Array.from({ length: 30 }, (_, i) => String(i)));

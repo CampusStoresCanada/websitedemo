@@ -272,6 +272,12 @@ describe("checkBillingAccount", () => {
     expect(res).toEqual({ ok: false, reason: "Purolator doesn't recognise that account number." });
   });
 
+  it("explains it with production's code too (9001-14, not the sandbox's 9001-13)", async () => {
+    mockPurolator([respond("payer-THIRDPARTY-fake-production")]);
+    const res = await checkBillingAccount("1234567", probe);
+    expect(res).toEqual({ ok: false, reason: "Purolator doesn't recognise that account number." });
+  });
+
   it("rejects an impossible number without calling Purolator", async () => {
     const { calls } = mockPurolator([]);
     expect((await checkBillingAccount("12345678901", probe)).ok).toBe(false);
