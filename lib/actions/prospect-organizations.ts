@@ -123,7 +123,8 @@ export async function createProspectOrganization(params: {
         outcome: "other",
         note: `Contact form, ${received}: ${inquiry.message}`,
       });
-      await db.from("contact_inquiries").update({ status: "in_progress" }).eq("id", inquiry.id).eq("status", "new");
+      // A held one too: making a prospect of it is a person saying it was not spam.
+      await db.from("contact_inquiries").update({ status: "in_progress" }).eq("id", inquiry.id).in("status", ["new", "spam"]);
     }
   }
 

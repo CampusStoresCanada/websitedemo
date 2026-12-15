@@ -6,6 +6,7 @@ import { triggerAutomation } from "@/lib/comms/automation";
 import { getPlatformIdentity } from "@/lib/data";
 import { escapeHtml } from "@/lib/conference/order-receipt-lines";
 import { contactSubjectLabel } from "@/lib/contact/subjects";
+import { screenContactMessage } from "@/lib/contact/spam";
 
 export interface ContactFormData {
   subject: string;
@@ -49,6 +50,28 @@ export async function submitContactInquiry(
   if (error || !row) {
     console.error("[contact] insert failed:", error);
     return { success: false, error: "Something went wrong. Please try again." };
+  }
+
+  // Saved first, so a slow or failed screen can never lose a message.
+  const screening = await screenContactMessage({
+    subject:      data.subject,
+    name:         data.name,
+    email:        data.email,
+    organization: data.organization?.trim() || null,
+    message:      data.message,
+    isIdn:        data.is_idn,
+    signedIn:     userId !== null,
+  });
+
+  if (screening.hold) {
+    // The sender still sees "Message received". It stays on /admin/contact,
+    // under Held as spam, with the reason; it just doesn't email info@.
+    const { error: holdError } = await db
+      .from("contact_inquiries")
+      .update({ status: "spam", spam_reason: screening.reason })
+      .eq("id", row.id);
+    if (holdError) console.error("[contact] could not mark inquiry", row.id, "as spam:", holdError);
+    return { success: true };
   }
 
   await notifySupportOfInquiry(row.id, data);

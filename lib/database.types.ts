@@ -6848,6 +6848,7 @@ export type Database = {
           message: string
           name: string
           organization: string | null
+          spam_reason: string | null
           status: string
           subject: string
           user_id: string | null
@@ -6860,6 +6861,7 @@ export type Database = {
           message: string
           name: string
           organization?: string | null
+          spam_reason?: string | null
           status?: string
           subject: string
           user_id?: string | null
@@ -6872,6 +6874,7 @@ export type Database = {
           message?: string
           name?: string
           organization?: string | null
+          spam_reason?: string | null
           status?: string
           subject?: string
           user_id?: string | null
