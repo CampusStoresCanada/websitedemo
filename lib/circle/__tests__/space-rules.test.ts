@@ -60,10 +60,12 @@ describe("validateRuleInput", () => {
       ok: true,
       row: {
         // A rule that names no destination is a Circle one, and writes the
-        // group columns empty — the shape every rule had before groups existed.
+        // group and event columns empty — the shape every rule had before
+        // other destinations existed.
         destination: "circle_space",
         space_id: 5,
         google_group_email: null,
+        event_id: null,
         body_key: null,
         role_key: null,
         always_members: null,

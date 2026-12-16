@@ -3363,6 +3363,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           destination: string
+          event_id: string | null
           google_group_email: string | null
           id: string
           kind: string
@@ -3383,6 +3384,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           destination?: string
+          event_id?: string | null
           google_group_email?: string | null
           id?: string
           kind: string
@@ -3403,6 +3405,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           destination?: string
+          event_id?: string | null
           google_group_email?: string | null
           id?: string
           kind?: string
@@ -3422,6 +3425,13 @@ export type Database = {
             columns: ["conference_id"]
             isOneToOne: false
             referencedRelation: "conference_instances"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "circle_space_rules_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
             referencedColumns: ["id"]
           },
         ]

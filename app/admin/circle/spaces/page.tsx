@@ -22,7 +22,7 @@ export default async function CircleSpaceRulesPage() {
   const today = new Date().toISOString().slice(0, 10);
 
   const circle = getCircleClient();
-  const [rulesRes, confsRes, surveyRes, spacesRes, bodiesRes, roleRes] = await Promise.all([
+  const [rulesRes, confsRes, surveyRes, spacesRes, bodiesRes, roleRes, eventsRes] = await Promise.all([
     db.from("circle_space_rules").select(SPACE_RULE_COLUMNS).order("label"),
     db
       .from("conference_instances")
@@ -41,9 +41,28 @@ export default async function CircleSpaceRulesPage() {
     // hand. A role nobody holds cannot be picked, which is correct: a rule
     // naming one would match nobody and read as a broken job.
     db.from("governance_role_assignments").select("body_id, role_key"),
+    // Events a rule can send calendar invitations for: not yet started, not
+    // cancelled. Drafts included: an invitation can go out before the public
+    // page does.
+    db
+      .from("events")
+      .select("id, title, starts_at, status")
+      .gte("starts_at", new Date().toISOString())
+      .neq("status", "cancelled")
+      .order("starts_at"),
   ]);
 
   const rules = (rulesRes.data ?? []) as SpaceRuleRow[];
+
+  // Plus any event a rule already points at, started or not, so its row can name it.
+  const eventRows = [...(eventsRes.data ?? [])];
+  const missingEventIds = rules
+    .map((r) => r.event_id)
+    .filter((id): id is string => !!id && !eventRows.some((e) => e.id === id));
+  if (missingEventIds.length > 0) {
+    const { data } = await db.from("events").select("id, title, starts_at, status").in("id", missingEventIds);
+    eventRows.push(...(data ?? []));
+  }
   const ruleConfIds = new Set(rules.map((r) => r.conference_id).filter(Boolean));
   // Offer conferences that have not ended, plus any a rule already points at.
   const conferences = (confsRes.data ?? []).filter(
@@ -90,6 +109,7 @@ export default async function CircleSpaceRulesPage() {
     spaceName: r.space_id === null ? null : spaceNames.get(Number(r.space_id)) ?? null,
     destination: (r.destination ?? "circle_space") as string,
     googleGroupEmail: r.google_group_email ?? null,
+    eventId: r.event_id ?? null,
     bodyKey: r.body_key ?? null,
     roleKey: r.role_key ?? null,
     alwaysMembers: r.always_members ?? null,
@@ -109,7 +129,7 @@ export default async function CircleSpaceRulesPage() {
     <main>
       <AdminPageHeader
         title="Circle Spaces"
-        description="Destinations kept in step with who qualifies for them — private Circle spaces, and Google groups. Every hour, people who qualify are added; in a Circle space, people this sync added are removed once they stop qualifying. Anyone added by hand is never removed, and nobody is ever removed from a Google group."
+        description="Destinations kept in step with who qualifies for them — private Circle spaces, Google groups, and event calendar invitations. Every hour, people who qualify are added; in a Circle space, people this sync added are removed once they stop qualifying. Anyone added by hand is never removed, nobody is ever removed from a Google group, and a calendar invitation goes to each person once and is never taken back."
         actions={
           <Link
             href="/admin/circle"
@@ -136,6 +156,12 @@ export default async function CircleSpaceRulesPage() {
         surveyAnswers={answers}
         bodies={bodies}
         rolesByBody={rolesByBody}
+        events={eventRows.map((e) => ({
+          id: e.id as string,
+          title: e.title as string,
+          startsAt: e.starts_at as string | null,
+          status: e.status as string,
+        }))}
       />
     </main>
   );

@@ -1,8 +1,10 @@
 // ---------------------------------------------------------------------------
 // Circle space rules: which private Circle spaces are kept in step with whom.
 //
-// One row per space in `circle_space_rules`, edited at /admin/circle/spaces and
-// applied hourly by lib/circle/conference-access.ts. Two kinds:
+// One row per destination in `circle_space_rules`, edited at /admin/circle/spaces
+// and applied hourly by lib/circle/conference-access.ts. A destination is a
+// Circle space, a Google group, or an event's calendar invitations
+// (lib/google/calendar-guests.ts). Kinds of "who belongs":
 //
 //   conference_passes  holders of a pass at a conference (null passes = every
 //                      registration-kind pass)
@@ -11,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import type { Json } from "@/lib/database.types";
+import type { SeatHolding } from "@/lib/conference/seats";
 
 /**
  * Benchmarking array columns a survey rule may read. The job selects the column
@@ -45,6 +48,12 @@ export type RuleLastRun = {
   /** Refused by Circle in the last day (usually an unaccepted invite). */
   waitingOnInvite?: number;
   queuedRemoves?: number;
+  /**
+   * Calendar invitations only: qualifying people not invited because there is
+   * no address to use, it is a CSC address, the company is a test one, or mail
+   * to it has hard-bounced.
+   */
+  leftOut?: number;
   /** Set when the rule could not be applied; the numbers are then absent. */
   error?: string;
 };
@@ -53,6 +62,8 @@ type RuleBase = {
   id: string;
   /** Null on a rule whose destination is not a Circle space. */
   spaceId: number | null;
+  /** The site event, on a rule whose destination is its calendar invitations. */
+  eventId: string | null;
   label: string;
   lastRun: RuleLastRun | null;
   lastRunAt: string | null;
@@ -91,13 +102,15 @@ export type SpaceRule = ConferencePassRule | SurveyAnswerRule | GovernanceRoleRu
 /** Which store a rule keeps in step. */
 export type RuleDestination =
   | { kind: "circle_space"; spaceId: number }
-  | { kind: "google_group"; groupEmail: string };
+  | { kind: "google_group"; groupEmail: string }
+  | { kind: "calendar_event"; eventId: string };
 
 export type SpaceRuleRow = {
   id: string;
   space_id: number | null;
   destination?: string | null;
   google_group_email?: string | null;
+  event_id?: string | null;
   body_key?: string | null;
   role_key?: string | null;
   always_members?: string[] | null;
@@ -112,13 +125,17 @@ export type SpaceRuleRow = {
 };
 
 export const SPACE_RULE_COLUMNS =
-  "id, space_id, destination, google_group_email, body_key, role_key, always_members, label, kind, conference_id, pass_entity_ids, survey_field, survey_value, last_run, last_run_at";
+  "id, space_id, destination, google_group_email, event_id, body_key, role_key, always_members, label, kind, conference_id, pass_entity_ids, survey_field, survey_value, last_run, last_run_at";
 
 /**
  * Where a rule points. Defaults to a Circle space, because every rule written
  * before destinations existed is one and the column defaults the same way.
  */
 export function ruleDestination(row: SpaceRuleRow): RuleDestination | string {
+  if (row.destination === "calendar_event") {
+    if (!row.event_id) return "no event set";
+    return { kind: "calendar_event", eventId: row.event_id };
+  }
   if ((row.destination ?? "circle_space") === "google_group") {
     if (!row.google_group_email) return "no Google group address set";
     return { kind: "google_group", groupEmail: row.google_group_email.toLowerCase() };
@@ -127,11 +144,27 @@ export function ruleDestination(row: SpaceRuleRow): RuleDestination | string {
   return { kind: "circle_space", spaceId: Number(row.space_id) };
 }
 
+/**
+ * Seats that qualify for a pass rule: assigned registration seats, on the
+ * rule's passes (or any pass when it names none). One answer for both the
+ * Circle space and the calendar invitations a rule can feed.
+ */
+export function qualifyingSeats(
+  seats: SeatHolding[],
+  rule: Pick<ConferencePassRule, "passEntityIds">
+): SeatHolding[] {
+  const allowed = rule.passEntityIds ? new Set(rule.passEntityIds) : null;
+  return seats.filter(
+    (s) => s.entityKind === "registration" && !!s.holderPersonId && (!allowed || allowed.has(s.entityId))
+  );
+}
+
 /** A row the job can act on, or the reason it cannot. */
 export function parseRuleRow(row: SpaceRuleRow): SpaceRule | string {
   const base: RuleBase = {
     id: row.id,
     spaceId: row.space_id === null ? null : Number(row.space_id),
+    eventId: row.event_id ?? null,
     label: row.label,
     lastRun: row.last_run && typeof row.last_run === "object" ? (row.last_run as RuleLastRun) : null,
     lastRunAt: row.last_run_at,
@@ -155,8 +188,10 @@ export function parseRuleRow(row: SpaceRuleRow): SpaceRule | string {
 
 /** Input from the admin form, checked before it is written. */
 export type SpaceRuleInput = {
-  /** Required for a circle_space rule; ignored for a google_group one. */
+  /** Required for a circle_space rule; ignored for the other destinations. */
   spaceId: number | null;
+  /** Required for a calendar_event rule. */
+  eventId?: string | null;
   label: string;
   kind: string;
   destination?: string | null;
@@ -214,7 +249,12 @@ export function validateRuleInput(
   const label = input.label.trim();
   if (!label) return { ok: false, error: "Give the rule a label." };
 
-  const destination = input.destination === "google_group" ? "google_group" : "circle_space";
+  const destination =
+    input.destination === "google_group"
+      ? "google_group"
+      : input.destination === "calendar_event"
+        ? "calendar_event"
+        : "circle_space";
 
   // The destination decides which target is required, and the database says the
   // same thing in a CHECK — this is the message a person reads instead of it.
@@ -230,10 +270,21 @@ export function validateRuleInput(
       return { ok: false, error: "That does not look like an email address." };
   }
 
+  const eventId = input.eventId?.trim() || null;
+  if (destination === "calendar_event") {
+    if (!eventId) return { ok: false, error: "Pick an event." };
+    // An invitation goes to a person with a seat. A role or a survey answer
+    // can be added when something needs it; until then refusing is clearer
+    // than a rule the job silently skips.
+    if (input.kind !== "conference_passes")
+      return { ok: false, error: "Only conference pass holders can be sent calendar invitations." };
+  }
+
   const target = {
     destination,
     space_id: destination === "circle_space" ? input.spaceId : null,
     google_group_email: destination === "google_group" ? groupEmail : null,
+    event_id: destination === "calendar_event" ? eventId : null,
   };
 
   if (input.kind === "governance_role") {

@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
 
   const { data: existing, error: fetchErr } = await supabase
     .from("events")
-    .select("status, title, is_virtual, starts_at, ends_at, created_by, google_event_id")
+    .select("status, title, is_virtual, starts_at, ends_at, created_by, google_event_id, virtual_link")
     .eq("id", eventId)
     .single();
 
@@ -79,7 +79,10 @@ export async function GET(req: NextRequest) {
     creatorEmail = authUser?.user?.email ?? undefined;
   }
 
-  if (existing.is_virtual && !existing.google_event_id && existing.starts_at) {
+  // Not when the event already has a link: that is the one already handed out,
+  // and minting would replace it (the same guard approveEvent and
+  // transitionEventStatus have).
+  if (existing.is_virtual && !existing.google_event_id && !existing.virtual_link && existing.starts_at) {
     const meetResult = await createCalendarEventWithMeet({
       eventId,
       title: existing.title,

@@ -5,6 +5,8 @@ import { requireSuperAdmin } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logAuditEventSafe } from "@/lib/ops/audit";
 import { validateRuleInput, type SpaceRuleInput } from "@/lib/circle/space-rules";
+import { ensureCalendarEntry } from "@/lib/google/calendar-guests";
+import { inviteToCalendarEvent } from "@/lib/google/calendar";
 
 type Result = { success: true } | { success: false; error: string };
 
@@ -36,6 +38,7 @@ export async function saveCircleSpaceRule(id: string | null, input: SpaceRuleInp
     const {
       space_id: _fixedSpace,
       google_group_email: _fixedGroup,
+      event_id: _fixedEvent,
       destination: _fixedDestination,
       ...update
     } = fields;
@@ -51,7 +54,9 @@ export async function saveCircleSpaceRule(id: string | null, input: SpaceRuleInp
           error:
             checked.row.destination === "google_group"
               ? "That Google group already has a rule. Edit it instead."
-              : "That space already has a rule. Edit it instead.",
+              : checked.row.destination === "calendar_event"
+                ? "That event already has a rule. Edit it instead."
+                : "That space already has a rule. Edit it instead.",
         };
       return { success: false, error: error.message };
     }
@@ -92,4 +97,43 @@ export async function deleteCircleSpaceRule(id: string): Promise<Result> {
   });
   revalidatePath("/admin/circle/spaces");
   return { success: true };
+}
+
+/**
+ * Invite only the person pressing the button to an event's calendar entry, so
+ * they can see exactly what the invitees will get before a rule invites
+ * anybody. Makes the entry if the event has none yet: that is the real entry,
+ * the one the rule will use.
+ */
+export async function sendTestCalendarInvitation(
+  eventId: string
+): Promise<{ success: true; message: string } | { success: false; error: string }> {
+  const auth = await requireSuperAdmin();
+  if (!auth.ok) return { success: false, error: auth.error };
+  const email = auth.ctx.userEmail?.toLowerCase();
+  if (!email) return { success: false, error: "Your login has no email address to invite." };
+
+  const db = createAdminClient();
+  const entry = await ensureCalendarEntry(db, eventId);
+  if (!entry.ok) return { success: false, error: entry.error };
+
+  const res = await inviteToCalendarEvent(entry.googleEventId, [email]);
+  if (!res.ok) return { success: false, error: `Google refused the invitation: ${res.error}` };
+
+  await logAuditEventSafe({
+    action: "calendar_test_invitation_sent",
+    entityType: "event",
+    entityId: eventId,
+    actorId: auth.ctx.userId,
+    actorType: "user",
+    details: { googleEventId: entry.googleEventId, email, entryCreated: entry.created, invited: res.invited.length > 0 },
+  });
+
+  return {
+    success: true,
+    message:
+      res.invited.length > 0
+        ? `Invitation sent to ${email}. Nobody else was invited.`
+        : `${email} is already on this event's calendar entry, so Google sent nothing new.`,
+  };
 }

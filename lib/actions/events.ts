@@ -11,7 +11,7 @@ import { readList, readOne } from "@/lib/supabase/read";
 import { findUserByEmail } from "@/lib/supabase/user-lookup";
 import { parseUTC } from "@/lib/utils";
 import { logAuditEventSafe } from "@/lib/ops/audit";
-import { createCalendarEventWithMeet, deleteCalendarEvent } from "@/lib/google/calendar";
+import { createCalendarEventWithMeet, deleteCalendarEvent, updateCalendarEntry } from "@/lib/google/calendar";
 import { triggerAutomation } from "@/lib/comms/automation";
 import { sendTransactional } from "@/lib/comms/send";
 import { buildEventActionUrls } from "@/lib/email/eventActionTokens";
@@ -340,6 +340,19 @@ export async function updateEvent(
 
   const updates: Record<string, unknown> = { ...payload, updated_at: new Date().toISOString() };
 
+  // What the calendar entry was made from, to tell after the save whether it
+  // needs moving. Compared rather than inferred from the payload: the edit form
+  // sends every field on every save, and an unchanged save must not send every
+  // invited guest an "updated invitation".
+  const calendarFields = ["title", "starts_at", "ends_at", "virtual_link"] as const;
+  const { data: before } = calendarFields.some((f) => f in payload)
+    ? await adminClient
+        .from("events")
+        .select("title, starts_at, ends_at, virtual_link, google_event_id")
+        .eq("id", id)
+        .single()
+    : { data: null };
+
   // Re-derive slug if title or starts_at changed (and slug not explicitly set)
   if ((payload.title || payload.starts_at) && !payload.slug) {
     const { data: current } = await adminClient
@@ -381,6 +394,34 @@ export async function updateEvent(
   void updateEventInCircle(id).catch((e) =>
     console.error("[events] updateEventInCircle failed:", e)
   );
+
+  // Move the calendar entry with the event, so everyone invited has the new
+  // time. Only an entry this site made is touched (see updateCalendarEntry).
+  const after = data as Event;
+  const sameInstant = (a: string | null, b: string | null) =>
+    (a ? parseUTC(a).getTime() : null) === (b ? parseUTC(b).getTime() : null);
+  if (
+    before?.google_event_id &&
+    after.starts_at &&
+    (before.title !== after.title ||
+      !sameInstant(before.starts_at, after.starts_at) ||
+      !sameInstant(before.ends_at, after.ends_at) ||
+      (before.virtual_link ?? null) !== (after.virtual_link ?? null))
+  ) {
+    // Awaited, unlike the Circle push: a serverless function can stop once the
+    // action returns, and a calendar that silently keeps the old time is the
+    // one failure invitees act on.
+    await updateCalendarEntry(before.google_event_id, id, {
+      title: after.title,
+      startsAt: parseUTC(after.starts_at).toISOString(),
+      endsAt: after.ends_at ? parseUTC(after.ends_at).toISOString() : null,
+      joinLink: after.virtual_link ?? null,
+    })
+      .then((r) => {
+        if (!r.ok) console.warn("[events] calendar entry not updated:", r.error);
+      })
+      .catch((e) => console.error("[events] updateCalendarEntry threw:", e));
+  }
 
   return { success: true, data: data as Event };
 }

@@ -2,7 +2,11 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveCircleSpaceRule, deleteCircleSpaceRule } from "@/lib/actions/circle-space-rules";
+import {
+  saveCircleSpaceRule,
+  deleteCircleSpaceRule,
+  sendTestCalendarInvitation,
+} from "@/lib/actions/circle-space-rules";
 import type { RuleLastRun } from "@/lib/circle/space-rules";
 import { parseUTC } from "@/lib/utils";
 
@@ -13,6 +17,8 @@ export type SpaceRuleView = {
   spaceName: string | null;
   destination: string;
   googleGroupEmail: string | null;
+  /** The site event, on a calendar invitation rule. */
+  eventId: string | null;
   bodyKey: string | null;
   roleKey: string | null;
   alwaysMembers: string[] | null;
@@ -37,15 +43,22 @@ type Props = {
   bodies: { key: string; name: string }[];
   /** Body key → the roles people actually hold on it. */
   rolesByBody: Record<string, string[]>;
+  /** Events a rule can send calendar invitations for. */
+  events: { id: string; title: string; startsAt: string | null; status: string }[];
 };
 
 type RuleKind = "conference_passes" | "survey_answer" | "governance_role";
+
+/** Where a pass or survey rule sends people. A role rule always feeds a Google group. */
+type SendTo = "circle_space" | "calendar_event";
 
 type Draft = {
   id: string | null;
   spaceId: string;
   label: string;
   kind: RuleKind;
+  sendTo: SendTo;
+  eventId: string;
   googleGroupEmail: string;
   bodyKey: string;
   roleKey: string;
@@ -67,6 +80,8 @@ function emptyDraft(): Draft {
     spaceId: "",
     label: "",
     kind: "conference_passes",
+    sendTo: "circle_space",
+    eventId: "",
     googleGroupEmail: "",
     bodyKey: "",
     roleKey: "",
@@ -90,6 +105,8 @@ function draftFrom(r: SpaceRuleView): Draft {
         : r.kind === "governance_role"
           ? "governance_role"
           : "conference_passes",
+    sendTo: r.destination === "calendar_event" ? "calendar_event" : "circle_space",
+    eventId: r.eventId ?? "",
     googleGroupEmail: r.googleGroupEmail ?? "",
     bodyKey: r.bodyKey ?? "",
     roleKey: r.roleKey ?? "",
@@ -114,6 +131,17 @@ function LastRun({ rule }: { rule: SpaceRuleView }) {
     );
   }
   const r = rule.lastRun;
+  // An invitation is sent once and kept, so these count people, not a queue.
+  if (rule.destination === "calendar_event") {
+    return (
+      <span className="text-gray-700">
+        {r.holders ?? 0} hold a pass · {r.inSpace ?? 0} invited in all
+        {(r.queuedAdds ?? 0) > 0 && <> · {r.queuedAdds} invited this run</>}
+        {(r.leftOut ?? 0) > 0 && <> · {r.leftOut} left out (no usable address, CSC, test or bounced)</>}
+        <span className="block text-xs text-gray-400" suppressHydrationWarning>{when}</span>
+      </span>
+    );
+  }
   // ⚠️ A group run fills the same counters, but two of these words would be
   // false about it: there is no space and no invite to wait on. A group add or
   // removal happens at the press and is confirmed by a read back, so both
@@ -140,13 +168,20 @@ function LastRun({ rule }: { rule: SpaceRuleView }) {
   );
 }
 
+function eventWhen(startsAt: string | null): string {
+  if (!startsAt) return "no date";
+  return parseUTC(startsAt).toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" });
+}
+
 export default function SpaceRulesClient(props: Props) {
-  const { rules, spaces, spacesError, conferences, passes, surveyFields, surveyAnswers, bodies, rolesByBody } =
+  const { rules, spaces, spacesError, conferences, passes, surveyFields, surveyAnswers, bodies, rolesByBody, events } =
     props;
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, startSave] = useTransition();
+  const [testNote, setTestNote] = useState<string | null>(null);
+  const [testing, startTest] = useTransition();
 
   const confName = new Map(conferences.map((c) => [c.id, c.name]));
   const passName = new Map(passes.map((p) => [p.id, p.name]));
@@ -156,6 +191,10 @@ export default function SpaceRulesClient(props: Props) {
   );
 
   const bodyName = new Map(bodies.map((b) => [b.key, b.name]));
+  const eventById = new Map(events.map((e) => [e.id, e]));
+  const takenEvents = new Set(
+    rules.filter((r) => r.id !== draft?.id && r.eventId !== null).map((r) => r.eventId as string),
+  );
 
   function describe(r: SpaceRuleView): string {
     if (r.kind === "governance_role") {
@@ -181,11 +220,13 @@ export default function SpaceRulesClient(props: Props) {
       // step, everything else a Circle space. Nobody has to pick twice, and a
       // combination the database would refuse cannot be expressed.
       const isRole = draft.kind === "governance_role";
+      const toCalendar = !isRole && draft.sendTo === "calendar_event";
       const result = await saveCircleSpaceRule(draft.id, {
-        spaceId: isRole ? null : Number(draft.spaceId),
+        spaceId: isRole || toCalendar ? null : Number(draft.spaceId),
+        eventId: toCalendar ? draft.eventId : null,
         label: draft.label,
         kind: draft.kind,
-        destination: isRole ? "google_group" : "circle_space",
+        destination: isRole ? "google_group" : draft.sendTo,
         googleGroupEmail: isRole ? draft.googleGroupEmail : null,
         bodyKey: isRole ? draft.bodyKey : null,
         roleKey: isRole ? draft.roleKey : null,
@@ -204,8 +245,24 @@ export default function SpaceRulesClient(props: Props) {
     });
   }
 
+  function sendTest() {
+    if (!draft?.eventId) return;
+    setTestNote(null);
+    setError(null);
+    startTest(async () => {
+      const result = await sendTestCalendarInvitation(draft.eventId);
+      if (result.success) setTestNote(result.message);
+      else setError(result.error);
+      router.refresh();
+    });
+  }
+
   function remove(r: SpaceRuleView) {
-    if (!confirm(`Stop syncing "${r.label}"? People already in the space stay in it.`)) return;
+    const keeps =
+      r.destination === "calendar_event"
+        ? "Invitations already sent stay; nobody new is invited."
+        : "People already in the space stay in it.";
+    if (!confirm(`Stop syncing "${r.label}"? ${keeps}`)) return;
     setError(null);
     startSave(async () => {
       const result = await deleteCircleSpaceRule(r.id);
@@ -235,6 +292,7 @@ export default function SpaceRulesClient(props: Props) {
               type="button"
               onClick={() => {
                 setError(null);
+                setTestNote(null);
                 setDraft(emptyDraft());
               }}
               className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover transition-colors"
@@ -260,10 +318,14 @@ export default function SpaceRulesClient(props: Props) {
                 <tr key={r.id} className="align-top">
                   <td className="px-4 py-3">
                     <div className="font-medium text-gray-900">{r.label}</div>
-                    <div className="text-xs text-gray-500">
+                    <div className="text-xs text-gray-500" suppressHydrationWarning>
                       {r.destination === "google_group"
                         ? (r.googleGroupEmail ?? "Google group")
-                        : `${r.spaceName ?? "Circle space"} · ${r.spaceId}`}
+                        : r.destination === "calendar_event"
+                          ? `Calendar invitations · ${eventById.get(r.eventId ?? "")?.title ?? "an event"} · ${eventWhen(
+                              eventById.get(r.eventId ?? "")?.startsAt ?? null,
+                            )}`
+                          : `${r.spaceName ?? "Circle space"} · ${r.spaceId}`}
                     </div>
                   </td>
                   <td className="px-4 py-3 text-gray-700">{describe(r)}</td>
@@ -276,6 +338,7 @@ export default function SpaceRulesClient(props: Props) {
                       disabled={saving}
                       onClick={() => {
                         setError(null);
+                        setTestNote(null);
                         setDraft(draftFrom(r));
                       }}
                       className="text-xs font-medium text-[#163D6D] hover:underline"
@@ -328,6 +391,42 @@ export default function SpaceRulesClient(props: Props) {
                 <p className="mt-1 text-xs text-gray-500">
                   People holding the role are added, and the standing-down press takes the leavers off. Both are
                   read back from Google before they are reported.
+                </p>
+              </div>
+            ) : draft.sendTo === "calendar_event" ? (
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Event</label>
+                {draft.id ? (
+                  <p className="text-sm text-gray-700 py-2" suppressHydrationWarning>
+                    {eventById.get(draft.eventId)?.title ?? "Event"} · {eventWhen(eventById.get(draft.eventId)?.startsAt ?? null)}
+                    <span className="block text-xs text-gray-500">
+                      To invite people to a different event, remove this rule and add a new one.
+                    </span>
+                  </p>
+                ) : (
+                  <select
+                    value={draft.eventId}
+                    onChange={(e) => {
+                      const title = eventById.get(e.target.value)?.title ?? "";
+                      setTestNote(null);
+                      setDraft({ ...draft, eventId: e.target.value, label: draft.label || title });
+                    }}
+                    className={inputClass}
+                    suppressHydrationWarning
+                  >
+                    <option value="">Pick an event…</option>
+                    {events.map((ev) => (
+                      <option key={ev.id} value={ev.id} disabled={takenEvents.has(ev.id)}>
+                        {ev.title} · {eventWhen(ev.startsAt)}
+                        {ev.status === "published" ? "" : ` (${ev.status})`}
+                        {takenEvents.has(ev.id) ? " (has a rule)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <p className="mt-1 text-xs text-gray-500">
+                  Everyone who qualifies gets a Google Calendar invitation, once, until the event starts. Guests cannot
+                  see each other. Nobody is ever uninvited.
                 </p>
               </div>
             ) : (
@@ -400,8 +499,8 @@ export default function SpaceRulesClient(props: Props) {
                 <input
                   type="radio"
                   checked={draft.kind === "survey_answer"}
-                  onChange={() => setDraft({ ...draft, kind: "survey_answer" })}
-                  disabled={isRoleRule && draft.id !== null}
+                  onChange={() => setDraft({ ...draft, kind: "survey_answer", sendTo: "circle_space" })}
+                  disabled={(isRoleRule || draft.sendTo === "calendar_event") && draft.id !== null}
                 />
                 Schools by benchmarking answer
               </label>
@@ -409,7 +508,7 @@ export default function SpaceRulesClient(props: Props) {
                 <input
                   type="radio"
                   checked={isRoleRule}
-                  onChange={() => setDraft({ ...draft, kind: "governance_role" })}
+                  onChange={() => setDraft({ ...draft, kind: "governance_role", sendTo: "circle_space" })}
                   disabled={!isRoleRule && draft.id !== null}
                 />
                 People holding a governance role
@@ -483,6 +582,45 @@ export default function SpaceRulesClient(props: Props) {
             </div>
           ) : draft.kind === "conference_passes" ? (
             <div className="space-y-3">
+              <fieldset>
+                <legend className="block text-xs font-medium text-gray-700 mb-1">Send them to</legend>
+                <div className="flex flex-wrap gap-4 text-sm">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      checked={draft.sendTo === "circle_space"}
+                      onChange={() => setDraft({ ...draft, sendTo: "circle_space" })}
+                      disabled={draft.id !== null}
+                    />
+                    A Circle space
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      checked={draft.sendTo === "calendar_event"}
+                      onChange={() => setDraft({ ...draft, sendTo: "calendar_event" })}
+                      disabled={draft.id !== null}
+                    />
+                    Calendar invitations for an event
+                  </label>
+                </div>
+              </fieldset>
+              {draft.sendTo === "calendar_event" && draft.eventId && (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
+                  <button
+                    type="button"
+                    onClick={sendTest}
+                    disabled={testing}
+                    className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    {testing ? "Sending…" : "Send me a test invitation"}
+                  </button>
+                  <span className="ml-2 text-xs text-gray-500">
+                    Invites only you, to the event&apos;s real calendar entry. Makes the entry if it has none.
+                  </span>
+                  {testNote && <p className="mt-2 text-xs text-green-700">{testNote}</p>}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Conference</label>
                 <select

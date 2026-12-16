@@ -30,6 +30,7 @@ import { enqueueCircleSync } from "@/lib/circle/sync";
 import { loadSeatHoldings, type SeatHolding } from "@/lib/conference/seats";
 import {
   parseRuleRow,
+  qualifyingSeats,
   ruleDestination,
   SPACE_RULE_COLUMNS,
   type ConferencePassRule,
@@ -38,6 +39,7 @@ import {
   type SpaceRuleRow,
   type SurveyAnswerRule,
 } from "@/lib/circle/space-rules";
+import { calendarInviteesFor, syncCalendarGuests, type CalendarResult } from "@/lib/google/calendar-guests";
 
 export type HolderContact = { contactId: string; email: string; circleId: string };
 
@@ -53,13 +55,8 @@ export function qualifyingContactIds(
   seats: SeatHolding[],
   rule: Pick<ConferencePassRule, "passEntityIds">
 ): Set<string> {
-  const allowed = rule.passEntityIds ? new Set(rule.passEntityIds) : null;
   const out = new Set<string>();
-  for (const s of seats) {
-    if (s.entityKind !== "registration" || !s.holderContactId) continue;
-    if (allowed && !allowed.has(s.entityId)) continue;
-    out.add(s.holderContactId);
-  }
+  for (const s of qualifyingSeats(seats, rule)) if (s.holderContactId) out.add(s.holderContactId);
   return out;
 }
 
@@ -148,9 +145,10 @@ async function loadContacts(
 
 type Ctx = {
   db: Db;
-  client: NonNullable<ReturnType<typeof getCircleClient>>;
+  /** Null when Circle is not configured: calendar rules still run. */
+  client: ReturnType<typeof getCircleClient> | null;
   bucket: string;
-  result: { spaces: SpaceResult[]; errors: string[] };
+  result: { spaces: SpaceResult[]; calendars: CalendarResult[]; errors: string[] };
 };
 
 /**
@@ -184,6 +182,10 @@ async function syncOneSpace(
 ): Promise<void> {
   const { db, client, bucket, result } = ctx;
   const where = `${source} / ${rule.label}`;
+  if (!client) {
+    await failRule(ctx, rule, `${where}: Circle is not configured`);
+    return;
+  }
 
   // ⚠️ spaceId became nullable when rules gained a destination — a Google
   // group rule has no space. This function is Circle-only, so it narrows once
@@ -355,7 +357,16 @@ async function syncSurveySpace(ctx: Ctx, rule: SurveyAnswerRule): Promise<void> 
   await syncOneSpace(ctx, "Survey", rule, qualifying, contacts);
 }
 
-async function syncConferenceSpaces(ctx: Ctx, rules: ConferencePassRule[]): Promise<void> {
+/**
+ * Pass rules, grouped by conference so the seats are read once per conference
+ * whichever destinations its rules feed. `calendarEvents` maps a rule to its
+ * event when the rule's destination is calendar invitations.
+ */
+async function syncConferenceSpaces(
+  ctx: Ctx,
+  rules: ConferencePassRule[],
+  calendarEvents: Map<string, string>
+): Promise<void> {
   const { db } = ctx;
   const byConference = new Map<string, ConferencePassRule[]>();
   for (const r of rules) byConference.set(r.conferenceId, [...(byConference.get(r.conferenceId) ?? []), r]);
@@ -391,15 +402,32 @@ async function syncConferenceSpaces(ctx: Ctx, rules: ConferencePassRule[]): Prom
       continue;
     }
 
+    for (const rule of confRules) {
+      const eventId = calendarEvents.get(rule.id);
+      if (!eventId) continue;
+      try {
+        const people = await calendarInviteesFor(db, qualifyingSeats(seats, rule));
+        const { lastRun, result } = await syncCalendarGuests(db, rule, eventId, people);
+        if (lastRun.error) ctx.result.errors.push(`${conf.name} / ${rule.label}: ${lastRun.error}`);
+        if (result) ctx.result.calendars.push(result);
+        await recordRun(ctx, rule, lastRun);
+      } catch (e) {
+        await failRule(ctx, rule, `${conf.name} / ${rule.label}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+
+    const spaceRules = confRules.filter((r) => !calendarEvents.has(r.id));
+    if (spaceRules.length === 0) continue;
+
     const holderIds = [...new Set(seats.map((s) => s.holderContactId).filter((x): x is string => !!x))];
     const holders = await loadContacts(db, holderIds);
     // A partial contact list would read as "these people left" and remove them.
     if (typeof holders === "string") {
-      for (const r of confRules) await failRule(ctx, r, `${conf.name}: could not load holder contacts: ${holders}`);
+      for (const r of spaceRules) await failRule(ctx, r, `${conf.name}: could not load holder contacts: ${holders}`);
       continue;
     }
 
-    for (const rule of confRules) {
+    for (const rule of spaceRules) {
       await syncOneSpace(ctx, conf.name, rule, qualifyingContactIds(seats, rule), holders);
     }
   }
@@ -407,9 +435,10 @@ async function syncConferenceSpaces(ctx: Ctx, rules: ConferencePassRule[]): Prom
 
 export async function runConferenceCircleAccessSync(): Promise<{
   spaces: SpaceResult[];
+  calendars: CalendarResult[];
   errors: string[];
 }> {
-  const result = { spaces: [] as SpaceResult[], errors: [] as string[] };
+  const result = { spaces: [] as SpaceResult[], calendars: [] as CalendarResult[], errors: [] as string[] };
   const db = createAdminClient();
 
   const client = isCircleConfigured() ? getCircleClient() : null;
@@ -421,7 +450,7 @@ export async function runConferenceCircleAccessSync(): Promise<{
   const { data: rows, error } = await db
     .from("circle_space_rules")
     .select(SPACE_RULE_COLUMNS)
-    .or("destination.is.null,destination.eq.circle_space");
+    .or("destination.is.null,destination.eq.circle_space,destination.eq.calendar_event");
   if (error) {
     result.errors.push(`Could not load space rules: ${error.message}`);
     return result;
@@ -429,6 +458,7 @@ export async function runConferenceCircleAccessSync(): Promise<{
 
   const conferenceRules: ConferencePassRule[] = [];
   const surveyRules: SurveyAnswerRule[] = [];
+  const calendarEvents = new Map<string, string>();
   for (const row of (rows ?? []) as SpaceRuleRow[]) {
     const rule = parseRuleRow(row);
     if (typeof rule === "string") {
@@ -443,6 +473,15 @@ export async function runConferenceCircleAccessSync(): Promise<{
     // Filtered out by the query above; a hand-written row that slips through
     // is still not this job's to run.
     if (destination.kind === "google_group") continue;
+    if (destination.kind === "calendar_event") {
+      // The form only offers pass holders an invitation; a row that names
+      // anything else was written by hand and is reported, not guessed at.
+      if (rule.kind !== "conference_passes") {
+        result.errors.push(`${row.label}: only conference pass holders can be sent calendar invitations`);
+        continue;
+      }
+      calendarEvents.set(rule.id, destination.eventId);
+    }
     if (rule.kind === "conference_passes") conferenceRules.push(rule);
     else if (rule.kind === "survey_answer") surveyRules.push(rule);
     // ⛔ A governance_role rule is SKIPPED here, not an error, whichever
@@ -460,16 +499,24 @@ export async function runConferenceCircleAccessSync(): Promise<{
       result.errors.push(`${row.label}: unknown rule kind`);
   }
 
-  if (!client) {
-    if (conferenceRules.length > 0 || surveyRules.length > 0)
-      result.errors.push("Circle is not configured, so space rules were skipped.");
-    return result;
-  }
-
   // Hour bucket: a pending job blocks a duplicate within the hour, but a person
   // removed and later re-added can still be queued again.
   const ctx: Ctx = { db, client, bucket: new Date().toISOString().slice(0, 13), result };
-  await syncConferenceSpaces(ctx, conferenceRules);
+
+  // Calendar rules need Google, not Circle, so a missing Circle setup only
+  // stops the Circle rules.
+  if (!client) {
+    if (conferenceRules.some((r) => !calendarEvents.has(r.id)) || surveyRules.length > 0)
+      result.errors.push("Circle is not configured, so space rules were skipped.");
+    await syncConferenceSpaces(
+      ctx,
+      conferenceRules.filter((r) => calendarEvents.has(r.id)),
+      calendarEvents
+    );
+    return result;
+  }
+
+  await syncConferenceSpaces(ctx, conferenceRules, calendarEvents);
   for (const rule of surveyRules) await syncSurveySpace(ctx, rule);
   return result;
 }
