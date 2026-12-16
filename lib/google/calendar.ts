@@ -3,29 +3,55 @@
 // Makes an event's calendar entry (minting a Meet, or carrying the event's own
 // link), adds registrants and invitees as guests, moves the entry when the
 // event moves, and deletes it when the event is cancelled.
-// Credentials sourced from GOOGLE_SERVICE_ACCOUNT_JSON env var.
+// Signs in with the site's one Google login (see lib/google/directory.ts),
+// whose delegation grant must include CALENDAR_SCOPE. Entries come from
+// GOOGLE_CALENDAR_IMPERSONATE when set, otherwise from the Groups admin, and
+// sit on that person's own calendar unless GOOGLE_CALENDAR_ID names another.
 // Non-fatal: all errors are returned as { ok: false } never thrown.
 // ─────────────────────────────────────────────────────────────────
 
 import { google, type calendar_v3 } from "googleapis";
+import { workspaceAuth, workspaceConfigured } from "@/lib/google/directory";
 
-const CALENDAR_ID = process.env.GOOGLE_CALENDAR_ID ?? "";
-const SA_JSON = process.env.GOOGLE_SERVICE_ACCOUNT_JSON ?? "";
-const IMPERSONATE = process.env.GOOGLE_CALENDAR_IMPERSONATE ?? "";
+const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
+const CALENDAR_ID = process.env.GOOGLE_CALENDAR_ID || "primary";
+
+/**
+ * The address the site's calendar entries come from. Google sends no
+ * invitation to an entry's own organizer, so this address can never be shown
+ * one.
+ */
+export function calendarOrganizer(): string {
+  return (process.env.GOOGLE_CALENDAR_IMPERSONATE || process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL || "").toLowerCase();
+}
 
 function getCalendarClient() {
-  if (!SA_JSON || !CALENDAR_ID) return null;
-
-  const credentials = JSON.parse(SA_JSON);
-  const auth = new google.auth.GoogleAuth({
-    credentials,
-    scopes: ["https://www.googleapis.com/auth/calendar"],
-    // Impersonate a Workspace user so Meet links can be generated
-    clientOptions: IMPERSONATE ? { subject: IMPERSONATE } : undefined,
-  });
-
+  if (!workspaceConfigured()) return null;
+  // Acting as a person is what lets an entry carry guests and a Meet: a
+  // service account on its own can do neither.
+  const auth = workspaceAuth(CALENDAR_SCOPE, calendarOrganizer());
   return google.calendar({ version: "v3", auth });
 }
+
+/**
+ * Read an entry, or null when it is not one this site made (see
+ * CSC_EVENT_KEY). Every change to an existing entry goes through here, so a
+ * calendar entry the site did not make (the board's meetings are Greg's) is
+ * never edited, re-guested or deleted from the site, whoever the entries come
+ * from.
+ */
+async function readOwnEntry(
+  calendar: calendar_v3.Calendar,
+  googleEventId: string,
+  cscEventId?: string
+): Promise<calendar_v3.Schema$Event | null> {
+  const existing = await calendar.events.get({ calendarId: CALENDAR_ID, eventId: googleEventId });
+  const mark = existing.data.extendedProperties?.private?.[CSC_EVENT_KEY];
+  if (!mark || (cscEventId && mark !== cscEventId)) return null;
+  return existing.data;
+}
+
+const NOT_OURS = "not a calendar entry this site made";
 
 export interface CreateCalendarEventOptions {
   /** Used as the idempotency key — same eventId = same Google Calendar event */
@@ -78,10 +104,6 @@ export async function createCalendarEventWithMeet(
 
   if (!calendar) {
     return { ok: false, error: "Google Calendar not configured (missing env vars)" };
-  }
-
-  if (!CALENDAR_ID) {
-    return { ok: false, error: "GOOGLE_CALENDAR_ID not set" };
   }
 
   // Default end time: 1 hour after start if not provided
@@ -154,16 +176,14 @@ export async function addAttendeeToCalendarEvent(
   email: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const calendar = getCalendarClient();
-  if (!calendar || !CALENDAR_ID) return { ok: false, error: "Google Calendar not configured" };
+  if (!calendar) return { ok: false, error: "Google Calendar not configured" };
 
   try {
     // Fetch current attendees so we can merge (patch replaces the whole attendees array)
-    const existing = await calendar.events.get({
-      calendarId: CALENDAR_ID,
-      eventId: googleEventId,
-    });
+    const existing = await readOwnEntry(calendar, googleEventId);
+    if (!existing) return { ok: false, error: NOT_OURS };
 
-    const currentAttendees = existing.data.attendees ?? [];
+    const currentAttendees = existing.attendees ?? [];
     const alreadyAdded = currentAttendees.some(
       (a) => a.email?.toLowerCase() === email.toLowerCase()
     );
@@ -212,11 +232,12 @@ export async function inviteToCalendarEvent(
   emails: string[]
 ): Promise<InviteResult> {
   const calendar = getCalendarClient();
-  if (!calendar || !CALENDAR_ID) return { ok: false, error: "Google Calendar not configured" };
+  if (!calendar) return { ok: false, error: "Google Calendar not configured" };
 
   try {
-    const existing = await calendar.events.get({ calendarId: CALENDAR_ID, eventId: googleEventId });
-    const current = existing.data.attendees ?? [];
+    const existing = await readOwnEntry(calendar, googleEventId);
+    if (!existing) return { ok: false, error: NOT_OURS };
+    const current = existing.attendees ?? [];
     const onEntry = new Set(current.map((a) => (a.email ?? "").toLowerCase()));
 
     const invited: string[] = [];
@@ -266,12 +287,11 @@ export async function updateCalendarEntry(
   details: { title: string; startsAt: string; endsAt?: string | null; joinLink?: string | null }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const calendar = getCalendarClient();
-  if (!calendar || !CALENDAR_ID) return { ok: false, error: "Google Calendar not configured" };
+  if (!calendar) return { ok: false, error: "Google Calendar not configured" };
 
   try {
-    const existing = await calendar.events.get({ calendarId: CALENDAR_ID, eventId: googleEventId });
-    if (existing.data.extendedProperties?.private?.[CSC_EVENT_KEY] !== cscEventId)
-      return { ok: false, error: "not a calendar entry this site made" };
+    const existing = await readOwnEntry(calendar, googleEventId, cscEventId);
+    if (!existing) return { ok: false, error: NOT_OURS };
 
     const startDt = new Date(details.startsAt);
     const endDt = details.endsAt ? new Date(details.endsAt) : new Date(startDt.getTime() + 60 * 60 * 1000);
@@ -285,7 +305,7 @@ export async function updateCalendarEntry(
         end: { dateTime: endDt.toISOString() },
         // Only an entry that carries the event's own link (no Meet of its own)
         // follows a change of link; a minted Meet IS the event's link.
-        ...(details.joinLink && !existing.data.conferenceData
+        ...(details.joinLink && !existing.conferenceData
           ? { location: details.joinLink, description: `Join: ${details.joinLink}` }
           : {}),
       },
@@ -306,15 +326,13 @@ export async function removeAttendeeFromCalendarEvent(
   email: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const calendar = getCalendarClient();
-  if (!calendar || !CALENDAR_ID) return { ok: false, error: "Google Calendar not configured" };
+  if (!calendar) return { ok: false, error: "Google Calendar not configured" };
 
   try {
-    const existing = await calendar.events.get({
-      calendarId: CALENDAR_ID,
-      eventId: googleEventId,
-    });
+    const existing = await readOwnEntry(calendar, googleEventId);
+    if (!existing) return { ok: false, error: NOT_OURS };
 
-    const filtered = (existing.data.attendees ?? []).filter(
+    const filtered = (existing.attendees ?? []).filter(
       (a) => a.email?.toLowerCase() !== email.toLowerCase()
     );
 
@@ -341,9 +359,10 @@ export async function deleteCalendarEvent(
   googleEventId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const calendar = getCalendarClient();
-  if (!calendar || !CALENDAR_ID) return { ok: false, error: "Google Calendar not configured" };
+  if (!calendar) return { ok: false, error: "Google Calendar not configured" };
 
   try {
+    if (!(await readOwnEntry(calendar, googleEventId))) return { ok: false, error: NOT_OURS };
     await calendar.events.delete({ calendarId: CALENDAR_ID, eventId: googleEventId, sendUpdates: "all" });
     return { ok: true };
   } catch (err: unknown) {

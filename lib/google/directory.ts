@@ -7,11 +7,13 @@
  * part that differs, because a Google group is addressed by email where a
  * Circle space is addressed by member id.
  *
- * ⛔ Authenticates by domain-wide delegation with ONE scope,
- * `admin.directory.group.member`. That scope adds and removes group members
- * and can do nothing else: it cannot read mail, create users, or change any
- * other directory setting. If a future job needs more, it gets its own
- * service account and its own grant rather than this one being widened.
+ * ⛔ Authenticates by domain-wide delegation. This service account is the
+ * site's ONE Google login: `lib/google/calendar.ts` uses it too (see
+ * `workspaceAuth`). Its grant in Google Admin holds exactly two scopes,
+ * `admin.directory.group.member` (here) and `calendar` (calendar entries), and
+ * each caller asks for only its own. Neither can read mail, create users, or
+ * change any other directory setting. A new need widens this grant by one
+ * named scope; it does not get a second login.
  *
  * ⚠️ Delegation acts AS a person. GOOGLE_WORKSPACE_ADMIN_EMAIL must keep the
  * Groups Admin privilege or every call here fails — and it fails at the API,
@@ -26,12 +28,16 @@ export type GroupMember = { email: string; role: string };
 
 export class WorkspaceNotConfigured extends Error {}
 
-function client() {
+/**
+ * The site's Google login, acting as `subject` (by default the Groups admin)
+ * with the one scope the caller needs.
+ */
+export function workspaceAuth(scope: string, subject?: string) {
   const email = process.env.GOOGLE_WORKSPACE_SA_EMAIL;
-  const subject = process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL;
+  const who = subject || process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL;
   const raw = process.env.GOOGLE_WORKSPACE_SA_PRIVATE_KEY;
 
-  if (!email || !subject || !raw)
+  if (!email || !who || !raw)
     throw new WorkspaceNotConfigured(
       "Google Workspace is not configured — GOOGLE_WORKSPACE_SA_EMAIL, GOOGLE_WORKSPACE_ADMIN_EMAIL and GOOGLE_WORKSPACE_SA_PRIVATE_KEY must all be set."
     );
@@ -41,8 +47,11 @@ function client() {
   // fails with an opaque OpenSSL error rather than anything about newlines.
   const key = raw.replace(/\\n/g, "\n");
 
-  const auth = new google.auth.JWT({ email, key, subject, scopes: [SCOPE] });
-  return google.admin({ version: "directory_v1", auth });
+  return new google.auth.JWT({ email, key, subject: who, scopes: [scope] });
+}
+
+function client() {
+  return google.admin({ version: "directory_v1", auth: workspaceAuth(SCOPE) });
 }
 
 export function workspaceConfigured(): boolean {

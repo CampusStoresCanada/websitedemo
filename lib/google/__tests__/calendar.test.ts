@@ -7,28 +7,40 @@
  *   - invitations written in as already accepted
  *   - a fresh Meet minted over a link that was already handed out
  *   - a patch that drops the guests already on the entry
- *   - the site moving a calendar entry it did not make (the board's meetings)
+ *   - the site moving, re-guesting or deleting a calendar entry it did not
+ *     make (the board's meetings are Greg's)
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 vi.hoisted(() => {
   process.env.GOOGLE_CALENDAR_ID = "events@campusstores.ca";
-  process.env.GOOGLE_SERVICE_ACCOUNT_JSON = "{}";
+  process.env.GOOGLE_WORKSPACE_SA_EMAIL = "site@project.iam.gserviceaccount.com";
+  process.env.GOOGLE_WORKSPACE_SA_PRIVATE_KEY = "key";
+  process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL = "Admin@CampusStores.ca";
 });
 
 const insert = vi.fn();
 const get = vi.fn();
 const patch = vi.fn();
 const del = vi.fn();
+const jwt: { subject: string; scopes: string[] }[] = [];
 
 vi.mock("googleapis", () => ({
   google: {
-    auth: { GoogleAuth: class {} },
+    auth: {
+      JWT: class {
+        constructor(readonly opts: { subject: string; scopes: string[] }) {
+          jwt.push(opts);
+        }
+      },
+    },
     calendar: () => ({ events: { insert, get, patch, delete: del } }),
   },
 }));
 
 import {
+  addAttendeeToCalendarEvent,
+  calendarOrganizer,
   createCalendarEventWithMeet,
   deleteCalendarEvent,
   inviteToCalendarEvent,
@@ -41,6 +53,9 @@ beforeEach(() => {
   patch.mockReset();
   del.mockReset();
 });
+
+/** An entry this site made, as Google hands it back. */
+const OURS = { extendedProperties: { private: { cscEventId: "8a2a41fd-7112-40f5-a23c-f9ad8cdd077f" } } };
 
 const BASE = {
   eventId: "8a2a41fd-7112-40f5-a23c-f9ad8cdd077f",
@@ -99,7 +114,13 @@ describe("createCalendarEventWithMeet", () => {
 describe("inviteToCalendarEvent", () => {
   it("adds new people as unanswered, keeps everyone already there, and emails all", async () => {
     get.mockResolvedValue({
-      data: { attendees: [{ email: "Host@CampusStores.ca", responseStatus: "accepted" }, { email: "gone@x.com", responseStatus: "declined" }] },
+      data: {
+        ...OURS,
+        attendees: [
+          { email: "Host@CampusStores.ca", responseStatus: "accepted" },
+          { email: "gone@x.com", responseStatus: "declined" },
+        ],
+      },
     });
     patch.mockResolvedValue({ data: {} });
 
@@ -123,9 +144,18 @@ describe("inviteToCalendarEvent", () => {
   });
 
   it("writes nothing when everyone is already on the entry", async () => {
-    get.mockResolvedValue({ data: { attendees: [{ email: "a@x.com" }] } });
+    get.mockResolvedValue({ data: { ...OURS, attendees: [{ email: "a@x.com" }] } });
     const res = await inviteToCalendarEvent("g1", ["A@x.com"]);
     expect(res).toEqual({ ok: true, invited: [], alreadyGuests: ["a@x.com"], guestCount: 1 });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("leaves alone an entry the site did not make", async () => {
+    get.mockResolvedValue({ data: { attendees: [] } });
+    expect(await inviteToCalendarEvent("board-meeting", ["a@x.com"])).toEqual({
+      ok: false,
+      error: "not a calendar entry this site made",
+    });
     expect(patch).not.toHaveBeenCalled();
   });
 
@@ -171,8 +201,46 @@ describe("updateCalendarEntry", () => {
 
 describe("deleteCalendarEvent", () => {
   it("tells every guest, so the entry does not linger on their calendars", async () => {
+    get.mockResolvedValue({ data: OURS });
     del.mockResolvedValue({});
     await deleteCalendarEvent("g1");
     expect(del.mock.calls[0][0]).toEqual({ calendarId: "events@campusstores.ca", eventId: "g1", sendUpdates: "all" });
+  });
+
+  it("never deletes an entry the site did not make", async () => {
+    get.mockResolvedValue({ data: {} });
+    expect((await deleteCalendarEvent("board-meeting")).ok).toBe(false);
+    expect(del).not.toHaveBeenCalled();
+  });
+});
+
+describe("addAttendeeToCalendarEvent", () => {
+  it("does not add a registrant to an entry the site did not make", async () => {
+    get.mockResolvedValue({ data: { attendees: [] } });
+    expect((await addAttendeeToCalendarEvent("board-meeting", "a@x.com")).ok).toBe(false);
+    expect(patch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Google login", () => {
+  it("is the site's one login, acting as the Groups admin with only the calendar scope", async () => {
+    jwt.length = 0;
+    get.mockResolvedValue({ data: OURS });
+    del.mockResolvedValue({});
+    await deleteCalendarEvent("g1");
+    expect(jwt.at(-1)).toMatchObject({
+      subject: "admin@campusstores.ca",
+      scopes: ["https://www.googleapis.com/auth/calendar"],
+    });
+  });
+
+  it("entries come from the named address when one is set", () => {
+    expect(calendarOrganizer()).toBe("admin@campusstores.ca");
+    process.env.GOOGLE_CALENDAR_IMPERSONATE = "Events@CampusStores.ca";
+    try {
+      expect(calendarOrganizer()).toBe("events@campusstores.ca");
+    } finally {
+      delete process.env.GOOGLE_CALENDAR_IMPERSONATE;
+    }
   });
 });

@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logAuditEventSafe } from "@/lib/ops/audit";
 import { validateRuleInput, type SpaceRuleInput } from "@/lib/circle/space-rules";
 import { ensureCalendarEntry } from "@/lib/google/calendar-guests";
-import { inviteToCalendarEvent } from "@/lib/google/calendar";
+import { calendarOrganizer, inviteToCalendarEvent } from "@/lib/google/calendar";
 
 type Result = { success: true } | { success: false; error: string };
 
@@ -112,6 +112,13 @@ export async function sendTestCalendarInvitation(
   if (!auth.ok) return { success: false, error: auth.error };
   const email = auth.ctx.userEmail?.toLowerCase();
   if (!email) return { success: false, error: "Your login has no email address to invite." };
+  // Checked before anything is made: the organizer is never sent an
+  // invitation, so a "sent" here would be a claim with nothing behind it.
+  if (email === calendarOrganizer())
+    return {
+      success: false,
+      error: `Calendar entries come from ${email}, and Google sends no invitation to an entry's own organizer. Press this as a different admin, or have the entries come from another address.`,
+    };
 
   const db = createAdminClient();
   const entry = await ensureCalendarEntry(db, eventId);
