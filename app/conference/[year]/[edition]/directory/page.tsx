@@ -7,7 +7,7 @@ import { loadMemberDirectory } from "@/lib/conference/member-directory";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import MemberDirectory from "@/components/conference/MemberDirectory";
 import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
-import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
+import { resolveStoresOrg } from "@/lib/conference/stores-directory";
 import { directoryViewFromRecord } from "@/lib/conference/member-directory-filter";
 import { loginWithNext } from "@/lib/auth/login-redirect";
 import { getMyMeetingPreferences } from "@/lib/actions/conference-meeting-preferences";
@@ -94,7 +94,7 @@ export default async function ConferenceDirectoryPage({
           year={conference.year}
           edition={conference.edition_code}
           current="directory"
-          showStores={(await findExhibitingOrgId(viewer.viewerOrgIds, conference.id)) !== null}
+          showStores={await resolveStoresOrg(viewer, conference.id).then((s) => s.isStaff || s.orgId !== null)}
           embedded={embedded}
         />
       </div>

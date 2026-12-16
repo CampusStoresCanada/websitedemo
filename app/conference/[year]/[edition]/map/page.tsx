@@ -15,7 +15,7 @@ import {
   narrowsDirectory,
 } from "@/lib/conference/member-directory-filter";
 import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
-import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
+import { resolveStoresOrg } from "@/lib/conference/stores-directory";
 import { withEmbed } from "@/lib/admin/nav";
 
 export const dynamic = "force-dynamic";
@@ -116,7 +116,7 @@ export default async function ConferenceMapPage({
           year={conference.year}
           edition={conference.edition_code}
           current="map"
-          showStores={(await findExhibitingOrgId(viewer.viewerOrgIds, conference.id)) !== null}
+          showStores={await resolveStoresOrg(viewer, conference.id).then((s) => s.isStaff || s.orgId !== null)}
           embedded={embedded}
         />
       </div>

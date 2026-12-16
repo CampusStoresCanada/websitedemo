@@ -2712,6 +2712,8 @@ function ExportModal({ pathname, onClose, isPartner = false, isCscAdmin = false,
     // Same two choices as the exhibitor list, from the Stores tab's own reader.
     const { year, edition } = context;
     const search = typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "";
+    // Staff viewing as an exhibitor carry it in ?org=; the export reads as that company too.
+    const asOrgId = new URLSearchParams(search).get("org");
     options = [
       {
         label: "Current view",
@@ -2719,13 +2721,13 @@ function ExportModal({ pathname, onClose, isPartner = false, isCscAdmin = false,
           ? "The stores your search and filters are showing, one row per person"
           : "Every store coming, one row per person",
         icon: "🔎",
-        action: () => run("Current view", () => exportConferenceStoresCSV(year, edition, search)),
+        action: () => run("Current view", () => exportConferenceStoresCSV(year, edition, search, asOrgId)),
       },
       {
         label: "All stores",
         description: "Every store coming, ignoring your search and filters",
         icon: "📋",
-        action: () => run("All stores", () => exportConferenceStoresCSV(year, edition, null)),
+        action: () => run("All stores", () => exportConferenceStoresCSV(year, edition, null, asOrgId)),
       },
     ];
   } else if (context.type === "partners_directory") {

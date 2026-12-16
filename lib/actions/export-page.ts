@@ -13,7 +13,7 @@ import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { loadMemberDirectory } from "@/lib/conference/member-directory";
 import { applyDirectoryView, parseDirectoryView } from "@/lib/conference/member-directory-filter";
-import { findExhibitingOrgId, loadStoresDirectory } from "@/lib/conference/stores-directory";
+import { loadStoresDirectory, resolveStoresOrg } from "@/lib/conference/stores-directory";
 
 /**
  * Export contacts for an org as CSV rows — exactly the contacts the caller can
@@ -772,7 +772,9 @@ export async function exportConferenceDirectoryCSV(
 export async function exportConferenceStoresCSV(
   year: number,
   edition: string,
-  search: string | null
+  search: string | null,
+  /** The page's `?org=`: which exhibitor CSC staff are viewing as. */
+  asOrgId: string | null = null
 ): Promise<{ csv?: string; filename?: string; error?: string }> {
   const auth = await requireAuthenticated();
   if (!auth.ok) return { error: "Not authenticated" };
@@ -797,8 +799,10 @@ export async function exportConferenceStoresCSV(
     return { error: "Conference not found" };
   }
 
-  const exhibitingOrgId = await findExhibitingOrgId(viewer.viewerOrgIds, conference.id);
-  if (!exhibitingOrgId) return { error: "The store list is for exhibitors." };
+  const { orgId: exhibitingOrgId, isStaff } = await resolveStoresOrg(viewer, conference.id, asOrgId);
+  if (!exhibitingOrgId) {
+    return { error: isStaff ? "Pick an exhibitor first." : "The store list is for exhibitors." };
+  }
 
   const { listings } = await loadStoresDirectory(conference.id, exhibitingOrgId, viewer);
   const view = search === null ? null : parseDirectoryView(new URLSearchParams(search));

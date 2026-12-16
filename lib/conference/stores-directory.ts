@@ -65,6 +65,26 @@ export async function findExhibitingOrgId(
   return null;
 }
 
+/**
+ * Whose Stores tab this is. The one answer for the page, the tab bar, /me and
+ * the export, so they cannot disagree about who may open it.
+ *
+ * Someone at an exhibiting company sees their own company's. CSC staff hold no
+ * booth, so they name an exhibitor with `?org=`, through the AdminOrgSwitcher
+ * the offers and cart pages already use (Steve, 2026-12-16: a super admin
+ * should see what the exhibitors see). ⛔ Never a guessed company for staff:
+ * with no `?org=` the page asks them to pick one.
+ */
+export async function resolveStoresOrg(
+  viewer: Pick<ViewerContext, "viewerLevel" | "viewerOrgIds">,
+  conferenceId: string,
+  requestedOrgId: string | null = null
+): Promise<{ orgId: string | null; isStaff: boolean }> {
+  const isStaff = viewer.viewerLevel === "admin" || viewer.viewerLevel === "super_admin";
+  const orgIds = isStaff && requestedOrgId ? [requestedOrgId] : viewer.viewerOrgIds;
+  return { orgId: await findExhibitingOrgId(orgIds, conferenceId), isStaff };
+}
+
 /** The newest visible conference this person's org exhibits at, for /me. */
 export async function findExhibitingConference(orgIds: readonly string[]): Promise<{
   conference: { id: string; name: string; year: number; edition_code: string };

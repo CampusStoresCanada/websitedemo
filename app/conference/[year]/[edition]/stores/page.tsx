@@ -4,7 +4,9 @@ import { hasDraftPreviewAccess } from "@/lib/conference/draft-preview";
 import { VISIBLE_CONFERENCE_STATUSES } from "@/lib/constants/conference";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readOne } from "@/lib/supabase/read";
-import { findExhibitingOrgId, loadStoresDirectory } from "@/lib/conference/stores-directory";
+import { loadStoresDirectory, resolveStoresOrg } from "@/lib/conference/stores-directory";
+import { getConfirmedExhibitors } from "@/lib/actions/conference-entities";
+import AdminOrgSwitcher from "@/components/conference/AdminOrgSwitcher";
 import DraftPreviewBanner from "@/components/conference/DraftPreviewBanner";
 import MemberDirectory from "@/components/conference/MemberDirectory";
 import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
@@ -20,8 +22,9 @@ export const dynamic = "force-dynamic";
  * exhibitors. The same list component, so search, sorts, the URL view, the
  * top 5 and the toolkit's Export all behave exactly as they do for members.
  *
- * Only for someone at a company exhibiting at this conference (see
- * findExhibitingOrgId); everyone else is sent to the exhibitor list.
+ * For someone at a company exhibiting at this conference, and for CSC staff,
+ * who pick which exhibitor to see it as (resolveStoresOrg). Everyone else is
+ * sent to the exhibitor list.
  */
 export default async function ConferenceStoresPage({
   params,
@@ -66,8 +69,44 @@ export default async function ConferenceStoresPage({
     );
   }
 
-  const exhibitingOrgId = await findExhibitingOrgId(viewer.viewerOrgIds, conference.id);
-  if (!exhibitingOrgId) redirect(withEmbed(`/conference/${conference.year}/${conference.edition_code}/directory`, embedded));
+  const requestedOrgId = typeof query.org === "string" ? query.org : null;
+  const { orgId: exhibitingOrgId, isStaff } = await resolveStoresOrg(viewer, conference.id, requestedOrgId);
+  if (!exhibitingOrgId && !isStaff) {
+    redirect(withEmbed(`/conference/${conference.year}/${conference.edition_code}/directory`, embedded));
+  }
+
+  const header = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h1 className="text-xl font-semibold text-gray-900">{conference.name}</h1>
+      <ExhibitorViewSwitch
+        year={conference.year}
+        edition={conference.edition_code}
+        current="stores"
+        showStores
+        embedded={embedded}
+      />
+    </div>
+  );
+  const switcher = isStaff ? (
+    <AdminOrgSwitcher
+      orgs={(await getConfirmedExhibitors(conference.id)).map((o) => ({ id: o.id, name: o.name }))}
+      selectedOrgId={exhibitingOrgId}
+      basePath={path}
+      label="view as"
+    />
+  ) : null;
+
+  if (!exhibitingOrgId) {
+    return (
+      <main className="mx-auto max-w-3xl space-y-4 px-4 py-6">
+        {header}
+        {switcher}
+        <p className="text-sm text-gray-600">
+          Pick an exhibitor above to see the Stores tab the way they see it.
+        </p>
+      </main>
+    );
+  }
 
   const { listings, departments } = await loadStoresDirectory(conference.id, exhibitingOrgId, viewer);
   const initialView = directoryViewFromRecord(query);
@@ -95,16 +134,8 @@ export default async function ConferenceStoresPage({
         <DraftPreviewBanner status={conference.status} />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold text-gray-900">{conference.name}</h1>
-        <ExhibitorViewSwitch
-          year={conference.year}
-          edition={conference.edition_code}
-          current="stores"
-          showStores
-          embedded={embedded}
-        />
-      </div>
+      {header}
+      {switcher}
       <p className="text-sm text-gray-600">
         Who&apos;s coming from the stores. You&apos;ll see someone&apos;s name if they&apos;ve chosen
         to be listed. More appear here as stores register.

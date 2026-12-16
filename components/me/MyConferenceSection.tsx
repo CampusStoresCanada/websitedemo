@@ -10,7 +10,8 @@ import { isConferenceOnSale, type ConferenceStatus } from "@/lib/constants/confe
 import { selfBuyableOffers, unassignedByEntity } from "@/lib/conference/self-purchase";
 import OfferCard from "@/components/conference/OfferCard";
 import ExhibitorViewSwitch from "@/components/conference/ExhibitorViewSwitch";
-import { findExhibitingOrgId } from "@/lib/conference/stores-directory";
+import { resolveStoresOrg } from "@/lib/conference/stores-directory";
+import { getViewerContext } from "@/lib/visibility/viewer";
 import AskCscBox from "@/components/me/AskCscBox";
 import MyShippingCard from "@/components/me/MyShippingCard";
 import { conferenceToday } from "@/lib/conference/desk-staff";
@@ -85,8 +86,9 @@ export default async function MyConferenceSection() {
       : null;
   const swap = swapState?.success ? swapState.data : null;
   const conference = person.conference_instances;
-  // Someone at an exhibiting company also gets the Stores tab.
-  const showStores = (await findExhibitingOrgId(auth.ctx.activeOrgIds, person.conference_id)) !== null;
+  // Someone at an exhibiting company, or CSC staff, also gets the Stores tab.
+  const stores = await resolveStoresOrg(await getViewerContext(), person.conference_id);
+  const showStores = stores.isStaff || stores.orgId !== null;
 
   // ⚠️ Only while commerce is actually live. `announced` is public but nothing
   // is purchasable, and a storefront that takes money for a conference not yet

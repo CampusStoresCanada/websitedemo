@@ -33,7 +33,7 @@ export default function ExhibitorViewSwitch({
   /** Which page this is. null on /me, where neither is "here". */
   current?: "map" | "directory" | "stores" | null;
   /**
-   * The Stores tab, for someone at an exhibiting company (findExhibitingOrgId).
+   * The Stores tab, for someone at an exhibiting company and for CSC staff (resolveStoresOrg).
    * Decided by the page on the server; the stores page checks again.
    */
   showStores?: boolean;
