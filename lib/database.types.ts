@@ -5182,6 +5182,48 @@ export type Database = {
           },
         ]
       }
+      conference_moderator_signups: {
+        Row: {
+          conference_id: string
+          created_at: string
+          id: string
+          profile_id: string
+          slot: number
+          starts_at: string
+        }
+        Insert: {
+          conference_id: string
+          created_at?: string
+          id?: string
+          profile_id: string
+          slot: number
+          starts_at: string
+        }
+        Update: {
+          conference_id?: string
+          created_at?: string
+          id?: string
+          profile_id?: string
+          slot?: number
+          starts_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conference_moderator_signups_conference_id_fkey"
+            columns: ["conference_id"]
+            isOneToOne: false
+            referencedRelation: "conference_instances"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conference_moderator_signups_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       conference_order_items: {
         Row: {
           id: string

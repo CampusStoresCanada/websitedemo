@@ -117,6 +117,13 @@ describe("needsRequestPathStamp", () => {
     expect(needsRequestPathStamp("/conference/2027/99/stores")).toBe(true);
   });
 
+  it("covers the board's moderator sign-up, pinned in Board Stuff", () => {
+    expect(needsRequestPathStamp("/big-ideas-day/moderators")).toBe(true);
+    // The public Big Ideas Day page keeps its header and footer.
+    expect(needsRequestPathStamp("/big-ideas-day")).toBe(false);
+    expect(needsRequestPathStamp("/big-ideas-day/moderators/extra")).toBe(false);
+  });
+
   it("keeps every other conference page's header and footer", () => {
     // The stamp is what lets ?embed=1 strip chrome, so these must stay off it.
     for (const path of [

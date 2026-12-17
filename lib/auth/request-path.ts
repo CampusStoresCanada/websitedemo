@@ -34,9 +34,13 @@ export const LAYOUT_GATED_PREFIXES = ["/admin", "/benchmarking/admin"] as const;
  * keeps its header and footer whatever its URL says.
  *
  * The conference's floor views: the map, the exhibitor list, and the stores
- * list, the three tabs of ExhibitorViewSwitch.
+ * list, the three tabs of ExhibitorViewSwitch. And the board's Big Ideas Day
+ * moderator sign-up, pinned in Board Stuff.
  */
-const EMBEDDABLE_PAGE = /^\/conference\/[^/]+\/[^/]+\/(map|directory|stores)\/?$/;
+const EMBEDDABLE_PAGES = [
+  /^\/conference\/[^/]+\/[^/]+\/(map|directory|stores)\/?$/,
+  /^\/big-ideas-day\/moderators\/?$/,
+];
 
 /**
  * True for a request whose layout needs the path or query: a gate that cannot
@@ -46,7 +50,7 @@ export function needsRequestPathStamp(pathname: string): boolean {
   return (
     LAYOUT_GATED_PREFIXES.some(
       (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-    ) || EMBEDDABLE_PAGE.test(pathname)
+    ) || EMBEDDABLE_PAGES.some((page) => page.test(pathname))
   );
 }
 
