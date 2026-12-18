@@ -12,6 +12,7 @@ import type { CircleMember, CircleSyncOperation, CircleSyncQueueItem } from "./t
 import type { Json } from "@/lib/database.types";
 import { hasNonMemberTag } from "@/lib/contacts/tags";
 import { ACCESS_ACTIVE_STATUSES } from "@/lib/contacts/login-policy";
+import { cleanEmailForFilter } from "@/lib/identity/lifecycle";
 
 // ---------------------------------------------------------------------------
 // Enqueue — called from server actions, non-throwing
@@ -710,7 +711,8 @@ export async function enqueueNewContactCircleProvisioning(
 /**
  * Queue Circle de-provisioning for an archived/deleted contact.
  * Removes them from their access group, removes their org tag, and deletes
- * their Circle member account. Safe to call — never throws.
+ * their Circle member account — unless another row still on file holds that
+ * account (see below). Safe to call — never throws.
  */
 export async function enqueueContactCircleDeprovisioning(
   contactId: string,
@@ -730,6 +732,35 @@ export async function enqueueContactCircleDeprovisioning(
 
     if (!contact?.email) return;
 
+    // ⛔ The Circle account is the person's, not this row's. If anyone else
+    // still on file holds it — the same person listed twice, someone who moved
+    // to another store, whoever keeps a shared address — it stays. Removing a
+    // duplicate row used to delete the surviving row's Circle account. Same
+    // rule as the login (endOrgLinkForRemovedContact: kept_other_contact).
+    const email = cleanEmailForFilter(contact.email);
+    const sameAccount = [
+      email && `email.eq.${email}`,
+      email && `work_email.eq.${email}`,
+      contact.circle_id && `circle_id.eq.${contact.circle_id}`,
+    ].filter(Boolean);
+    let holderOrgIds: (string | null)[] = [];
+    if (sameAccount.length > 0) {
+      const { data: holders, error: holdersError } = await adminClient
+        .from("contacts")
+        .select("organization_id")
+        .is("archived_at", null)
+        .neq("id", contactId)
+        .or(sameAccount.join(","));
+      // Unsure who holds it → touch nothing (the catch below logs it).
+      if (holdersError) throw holdersError;
+      holderOrgIds = (holders ?? []).map((h) => h.organization_id);
+    }
+    if (holderOrgIds.includes(contact.organization_id)) {
+      console.log(`[circle/sync] Kept Circle access for archived contact ${contactId}: still on file at this org`);
+      return;
+    }
+    const keptElsewhere = holderOrgIds.length > 0;
+
     const org = Array.isArray(contact.organizations)
       ? contact.organizations[0]
       : contact.organizations;
@@ -740,8 +771,8 @@ export async function enqueueContactCircleDeprovisioning(
     // org.circle_access_group_id is no longer used here.
     const groupId = isPartner ? (groupIds.partner ?? null) : (groupIds.member ?? null);
 
-    // 1. Remove from access group
-    if (groupId) {
+    // 1. Remove from access group — not while another store still has them.
+    if (groupId && !keptElsewhere) {
       await enqueueCircleSync({
         operation: "remove_from_access_group",
         entityType: "contact",
@@ -764,8 +795,8 @@ export async function enqueueContactCircleDeprovisioning(
       });
     }
 
-    // 3. Delete Circle member account
-    if (contact.circle_id) {
+    // 3. Delete Circle member account — only when nobody else holds it.
+    if (contact.circle_id && !keptElsewhere) {
       await enqueueCircleSync({
         operation: "delete_member",
         entityType: "contact",
